@@ -10,7 +10,25 @@ import { renderShortlistView } from './shortlist.js';
    buildMetricLayout O(n), debounce, fix ordinal y mejoras de render.
    ========================================================================= */
 
-const PALETTE = ['#6089D8','#4B9973','#C9A052','#C15C5C','#8A72C2','#3F9AA8','#B96E8C','#7C9C4A'];
+// Los matices de rendimiento pertenecen exclusivamente a BUCKET.
+const CATEGORY_SWATCHES = [
+  ['Violeta', '#AD84DF'], ['Plata', '#BDC1C8'], ['Orquídea', '#DA86CE'],
+  ['Marfil', '#E7E3DA'], ['Ciruela', '#986D96'], ['Grafito', '#85838B'],
+  ['Lavanda', '#CDC1EA'], ['Topo', '#AA9C95']
+];
+const PALETTE = CATEGORY_SWATCHES.map(([,color]) => color);
+const LEGACY_CATEGORY_COLORS = ['#6089D8','#4B9973','#C9A052','#C15C5C','#8A72C2','#3F9AA8','#B96E8C','#7C9C4A'];
+
+function restoreCategoryColors(items){
+  return items.map((cat,i) => {
+    const color = String(cat.color || '').toUpperCase();
+    const current = PALETTE.indexOf(color);
+    const legacy = LEGACY_CATEGORY_COLORS.indexOf(color);
+    const fallback = Number.isInteger(cat.colorIdx) && cat.colorIdx >= 0 ? cat.colorIdx : i;
+    const index = current >= 0 ? current : legacy >= 0 ? legacy : fallback % PALETTE.length;
+    return {...cat, color:PALETTE[index], colorIdx:index};
+  });
+}
 const BUCKET = { elite:'#6089D8', above:'#4B9973', avg:'#C9A052', below:'#C15C5C' };
 
 /* País a mostrar: prioriza la columna de nacionalidad detectada en el
@@ -58,6 +76,7 @@ function resolveCountryName(row){
   return isSingleMode ? String(state.meta.flag || '').trim() : '';
 }
 
+let activeCategories = [];
 const state = {
   headers: [],
   rows: [],
@@ -73,7 +92,8 @@ const state = {
   passportCol: null,
   birthCol: null,
   filters: [],
-  categories: [],
+  get categories(){ return activeCategories; },
+  set categories(items){ activeCategories = restoreCategoryColors(items); },
   selectedRow: null,
   meta: {
     displayName: '', groupLabel: 'vs. jugadores del grupo', competition: '',
@@ -1019,7 +1039,7 @@ function buildStep3(){
 
   state.categories.forEach((cat, ci) => {
     const swatch = el('div', {class:'cat-swatch', style:`background:${cat.color};cursor:pointer;`,
-      title:'Click para cambiar color',
+      title:`${CATEGORY_SWATCHES[cat.colorIdx][0]} · Clic para cambiar el color de la categoría`,
       onclick: () => { cat.colorIdx = ((cat.colorIdx||0)+1) % PALETTE.length; cat.color = PALETTE[cat.colorIdx]; renderSidebar(); renderMain(); }
     });
     const nameInput = el('input', {type:'text', value:cat.name});
