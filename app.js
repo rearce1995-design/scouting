@@ -350,7 +350,7 @@ function comparisonContextLabel(){
   for(const f of state.filters){
     if(!f.col || !String(f.val ?? '').trim()) continue;
     if(f.col === state.minutesCol && f.op === '>='){
-      parts.push(`${Number(f.val).toLocaleString('es-AR')} min o más`);
+      parts.push(`${Number(f.val).toLocaleString('es-AR')} minutos o más`);
       continue;
     }
     const col = f.col === state.posCol ? 'Posición' : f.col;
@@ -1223,9 +1223,6 @@ const R_HOLE = 68;
 const R_MAX = 262;       // radio máximo que puede alcanzar un sector (100%)
 const R_RING_IN = 267;   // anillo fino de categoría (inicio)
 const R_RING_OUT = 289;  // anillo fino de categoría (fin)
-const R_BADGE = 302;
-const R_VALUE = 322;
-const R_LABEL = 347;
 const R_CATLABEL = (R_RING_IN + R_RING_OUT) / 2;
 // Todos los sectores ocupan el mismo ángulo y todos los cortes la misma
 // separación. Las categorías se distinguen exclusivamente por su arco.
@@ -1336,32 +1333,6 @@ function svgEl(tag, attrs={}){
   return e;
 }
 
-function radialText(radius, angleDeg, text, opts={}){
-  const a = normAngle(angleDeg);
-  const p = polar(radius, a);
-  let rot = a + 90;
-  let anchor = 'middle';
-  const rotN = normAngle(rot);
-  if(rotN > 90 && rotN < 270){ rot += 180; }
-  const attrs = {
-    x: p.x.toFixed(2), y: p.y.toFixed(2),
-    'text-anchor': anchor,
-    'dominant-baseline': 'middle',
-    transform: `rotate(${rot.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)})`,
-    fill: opts.fill || '#8B93A7',
-    'font-size': opts.size || 11,
-    'font-family': RADAR_BODY,
-    'font-variant-numeric':'tabular-nums',
-    'font-weight': opts.weight || 500,
-    'letter-spacing': opts.spacing || '0'
-  };
-  if(opts.cssClass) attrs.class = opts.cssClass;
-  if(opts.maxWidth) attrs['data-maxw'] = opts.maxWidth.toFixed(2);
-  const t = svgEl('text', attrs);
-  t.textContent = text;
-  return t;
-}
-
 // Ajusta etiquetas que exceden ancho disponible (se ejecuta después de insertarse el SVG en DOM)
 function fitLabelsToArcs(svg){
   svg.querySelectorAll('[data-maxw]').forEach(t => {
@@ -1426,32 +1397,6 @@ function generateWheel(){
   const hasMetrics = state.categories.some(c => c.metrics.some(m=>m.col));
   if(!hasMetrics){ alert('Agregá al menos una métrica en el paso 3.'); return; }
   renderMain();
-}
-
-function curvedArcText(svg, radius, angle, text, opts={}){
-  const originalChars = [...String(text || '')];
-  if(!originalChars.length) return;
-  // Debe usar EXACTAMENTE la misma condición que radialText() para decidir
-  // si cada glifo se rota 180°. Antes este umbral estaba desfasado 90°
-  // respecto al de radialText (comparaba el ángulo crudo contra 90/270 en
-  // vez de angle+90), lo que hacía que el orden de letras se invirtiera en
-  // cuadrantes donde la rotación del glifo NO se invertía (y viceversa),
-  // produciendo texto "espejado" tipo "ARUTREBOC" o "sleud laireA".
-  const rotCheck = normAngle(angle + 90);
-  const lowerHalf = rotCheck > 90 && rotCheck < 270;
-  // En la mitad inferior el arco cambia de dirección: invertir las letras
-  // evita que palabras como "Salida de balón" aparezcan espejadas.
-  const chars = lowerHalf ? originalChars.reverse() : originalChars;
-  const maxSpan = Math.max(5, opts.maxSpan || 42);
-  const naturalSpan = Math.max(opts.minSpan || 0, chars.length * (opts.degPerChar || 1.5));
-  const span = Math.min(maxSpan, naturalSpan);
-  const start = angle - span / 2;
-  chars.forEach((char, charIndex) => {
-    const charAngle = chars.length === 1 ? angle : start + (span * charIndex / (chars.length - 1));
-    svg.appendChild(radialText(radius, charAngle, char, {
-      fill:opts.fill, size:opts.size, weight:opts.weight, mono:opts.mono, spacing:'0'
-    }));
-  });
 }
 
 function appendArcLabel(parent, defs, label, radius, a1, a2, attrs){
@@ -1552,29 +1497,132 @@ function radarHeader(){
   const {club, groupLabel} = state.meta;
   const {position, role} = state.presetUI;
   const height = state.heightCol ? String(state.selectedRow[state.heightCol] ?? '').trim() : '';
-  const foot = state.footCol ? String(state.selectedRow[state.footCol] ?? '').trim() : '';
+  const heightMatch = height.match(/^(\d+(?:[.,]\d+)?)\s*(cm|m)?$/i);
+  let heightText = height;
+  if(heightMatch){
+    const value = Number(heightMatch[1].replace(',', '.'));
+    const cm = heightMatch[2]?.toLowerCase() === 'cm' || (!heightMatch[2] && value > 3);
+    heightText = (cm ? value / 100 : value).toLocaleString('es-AR', {
+      minimumFractionDigits:2, maximumFractionDigits:2
+    }) + ' m';
+  }
   const minutes = state.minutesCol ? numVal(state.selectedRow, state.minutesCol) : null;
   const playerFacts = [
-    state.meta.age ? `Edad ${state.meta.age}` : '',
-    height ? `Altura ${height}` : '',
-    foot ? `Pie ${foot}` : '',
-    minutes !== null ? `${Math.round(minutes).toLocaleString('es-AR')} min` : '',
+    state.meta.age ? `Edad: ${state.meta.age} años` : '',
+    heightText ? `Altura: ${heightText}` : '',
+    minutes !== null ? `Minutos jugados: ${Math.round(minutes).toLocaleString('es-AR')}` : '',
   ].filter(Boolean).join(' · ');
-  const positionRole = position && role ? `${position} (${role})` : position || role;
-  const compSeason = [state.meta.competition, state.meta.season].filter(Boolean).join(' ');
+  const repeatsPosition = position && role && (role.toLowerCase()+' ').startsWith(position.toLowerCase()+' ');
+  const positionRole = position && role && !repeatsPosition ? `${position} (${role})` : role || position;
+  const customGroup = groupLabel && groupLabel !== 'vs. jugadores del grupo' ? groupLabel : '';
   return {
     clubRoleLine: [club, positionRole].filter(Boolean).join(' · '),
-    percentileLine: [['Percentiles', groupLabel].filter(Boolean).join(' '), compSeason].filter(Boolean).join(' | '),
+    percentileLine: [customGroup, comparisonContextLabel()].filter(Boolean).join(' · '),
     playerFacts,
   };
 }
+
+const MEDIAN_NOTE = 'P50 · Mediana de los jugadores con dato en cada métrica';
 
 const RADAR_LEGEND = [
   [BUCKET.below, 'P0–P33'], [BUCKET.avg, 'P34–P64'],
   [BUCKET.above, 'P65–P89'], [BUCKET.elite, 'P90–P100'],
 ];
 
-function renderWheelSVG(tooltipEl, playerRow, interactive){
+function radarCategories(){
+  return state.categories.filter(cat => cat.metrics.some(m => m.col)).map((cat,i) => ({
+    name:cat.name, color:cat.color || PALETTE[i % PALETTE.length]
+  }));
+}
+
+function categoryKey(centered=false){
+  return el('div', {style:`display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 4px 12px;${centered ? 'justify-content:center;margin-inline:17%;' : ''}`},
+    radarCategories().map(cat => legendItem(cat.color,cat.name)));
+}
+
+// Cada rótulo se ubica a partir de su texto medido y del borde circular.
+function statLabelBoxes(flat, player, ctx, typeScale){
+  const rim = R_RING_OUT;
+  const boxes = flat.map(({angles,m}) => {
+    const mid = (angles.a1 + angles.a2) / 2;
+    const point = polar(rim, mid);
+    const dx = point.x-CX, dy = point.y-CY;
+    const lateral = Math.abs(dx) > rim * .43;
+    const {label,valueText} = radarMetric(m, numVal(player,m.col));
+    const available = lateral ? Math.max(85, Math.min(144, 382-Math.abs(dx))) : 154;
+    ctx.font = `400 ${13.5*typeScale}px ${RADAR_BODY}`;
+    const widthOf = text => ctx.measureText(text).width;
+    // Conserva las proporciones de las letras. Una unidad corta puede ocupar
+    // la línea siguiente cuando va con una palabra larga (p. ej. /90).
+    const lines = [];
+    for(const word of label.trim().split(/\s+/)){
+      const last = lines.length-1;
+      if(last >= 0 && widthOf(lines[last]+' '+word) <= available) lines[last] += ' '+word;
+      else lines.push(word);
+    }
+    const nameWidth = Math.max(...lines.map(widthOf));
+    ctx.font = `700 ${13*typeScale}px ${RADAR_BODY}`;
+    const peer = state.viewMode === 'compare' && (player === state.compare.rowA ? state.compare.rowB : state.compare.rowA);
+    const peerWidth = peer ? widthOf(radarMetric(m,numVal(peer,m.col)).valueText) : 0;
+    const width = Math.min(available, Math.max(nameWidth,widthOf(valueText),peerWidth)) + 1;
+    const height = (lines.length+1)*15*typeScale;
+    const hw = width/2, hh = height/2;
+    let x = point.x, y = point.y;
+    if(lateral){
+      const nearestY = Math.max(0, Math.abs(dy)-hh);
+      x = CX + Math.sign(dx)*(Math.sqrt(rim*rim-nearestY*nearestY)+5+hw);
+    }else{
+      const nearestX = Math.max(0, Math.abs(dx)-hw);
+      y = CY + Math.sign(dy)*(Math.sqrt(rim*rim-nearestX*nearestX)+5+hh);
+    }
+    return {typeScale,nameFontMax:13.5*typeScale*Math.min(1,available/Math.max(nameWidth,1)),mid,point,x,y,hw,hh,lines,valueText,lateral,side:Math.sign(dx)};
+  });
+  let scale = 1;
+  boxes.forEach((a,i) => {
+    scale = Math.min(scale,(392-Math.abs(a.x-CX))/a.hw,(392-Math.abs(a.y-CY))/a.hh);
+    boxes.slice(i+1).forEach(b => {
+      scale = Math.min(scale,Math.max(Math.abs(a.x-b.x)/(a.hw+b.hw+4),
+        Math.abs(a.y-b.y)/(a.hh+b.hh+4)));
+    });
+  });
+  return boxes.map(box => ({...box,scale}));
+}
+
+function drawStatLabel(parent, box){
+  const {x,y,hw,hh,scale,lines,lateral,side,point,mid,valueText} = box;
+  const anchor = lateral ? (side>0 ? 'start' : 'end') : 'middle';
+  const nearX = lateral ? x-side*hw*scale : x;
+  const nearY = lateral ? y : y-Math.sign(y-CY)*hh*scale;
+  parent.appendChild(svgEl('line',{x1:point.x,y1:point.y,x2:nearX,y2:nearY,
+    stroke:'#8290A3','stroke-width':1,opacity:.72}));
+  const group = svgEl('g',{transform:`translate(${x} ${y}) scale(${scale})`});
+  [...lines,valueText].forEach((text,i) => {
+    const isValue = i===lines.length;
+    const node = svgEl('text',{x:lateral ? -side*hw : 0,y:-hh+(12+i*15)*box.typeScale,
+      'text-anchor':anchor,'font-family':RADAR_BODY,'font-size':Math.min((isValue ? 13 : 13.5)*box.typeScale, isValue ? Infinity : box.nameFontMax),
+      'font-weight':isValue ? 700 : 400,fill:isValue ? '#C1CAD8' : '#CFD6E2','data-maxw':2*hw});
+    node.textContent=text;
+    group.appendChild(node);
+  });
+  parent.appendChild(group);
+}
+
+function percentileBadge(layer, mid, radius, pct, span){
+  if(pct === null) return;
+  const label = ordinal(pct);
+  const size = Math.min(14.7, Math.max(1, radius*deg2rad(span)*.76/(.64*label.length+1)));
+  const width = size*(.64*label.length+.7), height=size*1.25;
+  const rad = deg2rad(mid);
+  const extent = (Math.abs(Math.cos(rad))*width + Math.abs(Math.sin(rad))*height)/2;
+  const point = polar(Math.max(R_HOLE+extent+1, Math.min(radius,R_RING_IN-extent-1)),mid);
+  layer.appendChild(svgEl('rect',{x:point.x-width/2,y:point.y-height/2,width,height,rx:height*.32,fill:'#090E17'}));
+  const mark=svgEl('text',{x:point.x,y:point.y,'text-anchor':'middle','dominant-baseline':'central',
+    'font-family':RADAR_BODY,'font-size':size,'font-weight':700,fill:'#FFFFFF'});
+  mark.textContent=label;
+  layer.appendChild(mark);
+}
+
+function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
   interactive = interactive === undefined ? true : interactive;
   const group = groupRows();
   const player = playerRow !== undefined ? playerRow : state.selectedRow;
@@ -1585,7 +1633,14 @@ function renderWheelSVG(tooltipEl, playerRow, interactive){
   svg.appendChild(defs);
 
   // sectores de métricas
-  flat.forEach(({cat, m, angles}) => {
+  const labelContext = document.createElement('canvas').getContext('2d');
+  const badges = svgEl('g', {class:'percentile-badges', 'pointer-events':'none'});
+  const labelBoxes = statLabelBoxes(flat, player, labelContext, typeScale);
+  const extent = (axis, half) => Math.max(R_RING_OUT+2,
+    ...labelBoxes.map(b => Math.abs(b[axis]-(axis==='x' ? CX : CY))+b[half]*b.scale+4));
+  svg.dataset.halfWidth = extent('x','hw');
+  svg.dataset.halfHeight = extent('y','hh');
+  flat.forEach(({cat, m, angles}, index) => {
     if(!angles) return;
     const val = numVal(player, m.col);
     const { pct } = computePercentile(group, m.col, val, m.invert);
@@ -1614,43 +1669,31 @@ function renderWheelSVG(tooltipEl, playerRow, interactive){
       wedgeGroup.addEventListener('mouseleave', () => tooltipEl.classList.remove('show'));
     }
 
-    wedgeGroup.appendChild(svgEl('path', { class:'wedge-track', d: sectorPath(R_HOLE, R_MAX, angles.a1, angles.a2), fill:'#151C2C' }));
+    wedgeGroup.appendChild(svgEl('path', { class:'wedge-track', d: sectorPath(R_HOLE, R_MAX, angles.a1, angles.a2), fill:'#141A28' }));
     wedgeGroup.appendChild(svgEl('path', { class:'wedge-fill', d: sectorPath(R_HOLE, outerR, angles.a1, angles.a2), fill:color, opacity:0.88 }));
 
-    const mid = (angles.a1 + angles.a2) / 2;
-    const spanRad = (angles.a2 - angles.a1) * Math.PI / 180;
-    const badgeMaxW = R_BADGE * spanRad * 0.90;
-    const valueMaxW = R_VALUE * spanRad * 0.90;
-    const labelMaxW = R_LABEL * spanRad * 0.82;
-
-    wedgeGroup.appendChild(radialText(R_BADGE, mid, pct===null ? '—' : ordinal(pct), {
-      fill:color, size:17, weight:700, maxWidth:badgeMaxW, spacing:'0'
-    }));
-    wedgeGroup.appendChild(radialText(R_VALUE, mid, valueText, {
-      fill:'#B5BECD', size:12, weight:400, maxWidth:valueMaxW, spacing:'0'
-    }));
-    appendArcLabel(wedgeGroup, defs, label, R_LABEL, angles.a1, angles.a2, {
-      fill:'#E0E4EC', 'font-size':13.5, 'font-weight':400, 'data-maxw':labelMaxW
-    });
+    drawStatLabel(wedgeGroup, labelBoxes[index]);
+    percentileBadge(badges, labelBoxes[index].mid, outerR, pct, angles.a2-angles.a1);
     svg.appendChild(wedgeGroup);
   });
 
   const medianR = (R_HOLE + R_MAX) / 2;
   const reference = svgEl('g', {'pointer-events':'none'});
   reference.appendChild(svgEl('circle', {cx:CX, cy:CY, r:medianR, fill:'none',
-    stroke:'#E0E4EC', opacity:.65, 'stroke-width':1, 'stroke-dasharray':'3 5'}));
+    stroke:'#E0E4EC', opacity:.8, 'stroke-width':1.3, 'stroke-dasharray':'3 5'}));
   appendArcLabel(reference, defs, 'P50 · MEDIANA DEL GRUPO', medianR, -125, -55, {
     fill:'#EDF1F8', 'font-size':10, 'font-weight':700,
     stroke:'#151C2C', 'stroke-width':3, 'stroke-linejoin':'round', 'paint-order':'stroke fill'
   });
   svg.appendChild(reference);
+  svg.appendChild(badges);
 
   catSpans.forEach(({cat, a1, a2}, idx) => {
     const color = cat.color || PALETTE[idx % PALETTE.length];
     const d = sectorPath(R_RING_IN, R_RING_OUT, a1, a2);
     svg.appendChild(svgEl('path', {d, fill:'#111726'}));
-    svg.appendChild(svgEl('path', {d, fill:color, opacity:.57}));
-    svg.appendChild(svgEl('path', {d:sectorPath(R_RING_OUT-3, R_RING_OUT, a1, a2), fill:color}));
+    svg.appendChild(svgEl('path', {d, fill:color, opacity:.22}));
+    svg.appendChild(svgEl('path', {d:sectorPath(R_RING_OUT-2.2, R_RING_OUT, a1, a2), fill:color}));
     appendArcLabel(svg, defs, cat.name.toUpperCase(), R_CATLABEL, a1, a2, {
       fill:'#FFFFFF', 'font-size':11.5, 'font-weight':700
     });
@@ -1706,6 +1749,7 @@ function renderMain(){
   }
 
   if(state.viewMode === 'compare' && hasMetrics){
+    frag.appendChild(categoryKey());
     frag.appendChild(renderCompareView());
     main.innerHTML = '';
     main.appendChild(frag);
@@ -1748,10 +1792,10 @@ function renderMain(){
   // header — misma estructura que el PNG exportado: nombre + bandera arriba,
   // club · posición (rol) debajo, y la competencia/temporada como tercera
   // línea secundaria más chica.
-  const headerRow = el('div', {style:'display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:2px 4px 12px;'});
+  const headerRow = el('div', {style:'display:grid;grid-template-columns:minmax(0,1fr);padding:2px 4px 12px;'});
   const {clubRoleLine, percentileLine, playerFacts} = radarHeader();
-  const titleBlock = el('div', {style:'min-width:0;'}, [
-    el('h2', {text: formatPlayerTitle(), style:'margin:0;font-family:var(--font-display);font-size:32px;font-weight:700;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold);letter-spacing:0;'}),
+  const titleBlock = el('div', {style:'grid-area:1/1;min-width:0;text-align:center;margin-inline:17%;overflow-wrap:anywhere;'}, [
+    el('h2', {text: formatPlayerTitle(), style:'margin:0;text-align:center;font-family:var(--font-display);font-size:32px;font-weight:700;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold);letter-spacing:0;'}),
     clubRoleLine ? el('div', {text: clubRoleLine, style:'color:var(--ink);font-size:16px;margin-top:6px;font-weight:700;letter-spacing:.1px;'}) : null,
     percentileLine ? el('div', {text: percentileLine, style:'color:var(--ink-faint);font-size:12px;margin-top:3px;font-weight:500;'}) : null,
     playerFacts ? el('div', {text:playerFacts, style:'color:var(--ink-dim);font-size:12px;margin-top:7px;font-family:var(--font-mono);'}):null,
@@ -1764,8 +1808,9 @@ function renderMain(){
         onerror:(e)=>{ e.target.replaceWith(el('div', {text: countryName || '', style:'font-size:12px;color:var(--ink-faint);'})); } })
     : (countryName ? el('div', {text: countryName, style:'font-size:12px;color:var(--ink-faint);margin-top:4px;flex-shrink:0;'}) : el('div', {}));
   headerRow.appendChild(titleBlock);
-  headerRow.appendChild(flagBlock);
+  headerRow.appendChild(el('div', {style:'grid-area:1/1;justify-self:end;align-self:start;max-width:min(18%,66px);overflow:hidden;text-overflow:ellipsis;'}, [flagBlock]));
   card.appendChild(headerRow);
+  card.appendChild(categoryKey(true));
   const shortlistAction = el('div', {class:'no-print', style:'display:flex;justify-content:flex-end;margin:-4px 4px 8px;'}, [
     el('button', {class:'btn btn-sm', text: isShortlisted(state.selectedRow) ? '★ En seguimiento · Quitar' : '☆ Añadir a seguimiento', title:isShortlisted(state.selectedRow) ? 'Quitar de seguimiento' : 'Añadir a seguimiento', onclick:()=>{
       const existing = getShortlistItem(state.selectedRow);
@@ -1791,7 +1836,7 @@ function renderMain(){
   // footer — mismas dos líneas a la izquierda y leyenda en grilla 2x2 a la
   // derecha que en el PNG, sin textos de interacción ("tocá...") para que
   // web y export se vean idénticos.
-  const groupInfo = ['Fuente: Wyscout', comparisonContextLabel(), state.meta.extractionDate].filter(Boolean).join(' · ');
+  const groupInfo = ['Fuente: Wyscout', state.meta.extractionDate, MEDIAN_NOTE].filter(Boolean).join(' · ');
   const footer = el('div', {style:'padding:10px 4px 2px;border-top:1px solid var(--border);margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;'});
   const footerLeft = el('div', {}, [
     el('div', {text: groupInfo, style:'color:var(--ink-dim);font-size:10.5px;font-weight:500;'}),
@@ -2024,7 +2069,15 @@ async function exportPNG(format = state.exportFormat || '4:5'){
   try{ if(document.fonts && document.fonts.ready) await document.fonts.ready; }catch(e){}
 
   const serializer = new XMLSerializer();
-  const svgClone = svg.cloneNode(true);
+  const story = format === '9:16', square = format === '1:1';
+  const svgClone = renderWheelSVG(null,state.selectedRow,false,story ? 1.27 : square ? 1.12 : 1.16);
+  // Medir las etiquetas con las fuentes del documento antes de rasterizar.
+  if(document.body){
+    svgClone.style.cssText='position:fixed;left:-10000px;top:0;width:790px;height:790px;visibility:hidden';
+    document.body.appendChild(svgClone);
+    try { fitLabelsToArcs(svgClone); } finally { svgClone.remove(); }
+    svgClone.removeAttribute('style');
+  }
   const fontStyle = svgEl('style');
   fontStyle.textContent = RADAR_FONT_CSS;
   svgClone.appendChild(fontStyle);
@@ -2086,87 +2139,102 @@ async function exportPNG(format = state.exportFormat || '4:5'){
     return size;
   }
 
-  const layouts = {
-    '4:5': { w:1080, h:1350, header:206, footer:176 },
-    '1:1': { w:1080, h:1080, header:180, footer:150 },
-    '9:16': { w:1080, h:1920, header:206, footer:180 },
+  const W = 1080, H = story ? 1920 : square ? 1080 : 1350;
+  const margin = story ? 44 : square ? 23 : 30;
+  const usable = W - 2*margin;
+  const text = (label,x,y,font,weight,size,maxWidth,color,anchor='start') => {
+    const fitted = fitFontSize(label,maxWidth,font,weight,size,Math.min(size,14));
+    const squeeze = textWidth(label,`${weight} ${fitted}px ${font}`) > maxWidth
+      ? ` textLength="${maxWidth}" lengthAdjust="spacingAndGlyphs"` : '';
+    return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="${font}" font-size="${fitted}" font-weight="${weight}" fill="${color}"${squeeze}>${escapeXml(label)}</text>`;
   };
-  const layout = layouts[format] || layouts['4:5'];
-  const W = layout.w, H = layout.h, MARGIN = 60;
-  const HEADER_H = layout.header, FOOTER_H = layout.footer;
-  const WHEEL_H = Math.min(W - MARGIN * 2, H - HEADER_H - FOOTER_H);
-  const contentOffset = Math.max(0, (H - HEADER_H - WHEEL_H - FOOTER_H) / 2);
-  const wheelScale = WHEEL_H / 790;
-  const wheelX = (W - WHEEL_H) / 2 + 45 * wheelScale;
-  const wheelY = contentOffset + HEADER_H + 45 * wheelScale;
-  const wheelGroup = wheelOuter.replace(/^<svg[^>]*>/i, `<g transform="translate(${wheelX.toFixed(2)}, ${wheelY.toFixed(2)}) scale(${wheelScale.toFixed(5)})">`).replace(/<\/svg>$/i, '</g>');
+  const flagH = story ? 58 : square ? 30 : 40;
+  const flagW = flagDataUri ? flagH*flagAspect : 0;
+  const nameY = story ? 115 : square ? 46 : 61;
+  const headerWidth = W-2*Math.max(W*.18,margin+flagW+16);
+  let headerMarkup = text(titleText,W/2,nameY,RADAR_NAME,700,story ? 88 : square ? 48 : 60,
+    headerWidth,'#CDA653','middle');
+  if(flagDataUri) headerMarkup += `<image href="${flagDataUri}" x="${W-margin-flagW}" y="${nameY-flagH*.9}" width="${flagW}" height="${flagH}" preserveAspectRatio="xMidYMid meet"/>`;
+  let y = nameY;
+  const headerLines = [
+    [clubRoleLine,story ? 37 : square ? 24 : 30,700,'#E0E4EC'],
+    [percentileLine,story ? 28 : square ? 18 : 22,400,'#A6B0C1'],
+    [playerFacts,story ? 28 : square ? 19 : 22,400,'#C0CAD8']
+  ];
+  for(const [label,size,weight,color] of headerLines){
+    if(!label) continue;
+    y += size + (story ? 12 : square ? 3 : 5);
+    headerMarkup += text(label,W/2,y,RADAR_BODY,weight,size,headerWidth,color,'middle');
+  }
+  const keySize = story ? 26 : square ? 17 : 20;
+  y += keySize + (story ? 30 : 8);
+  const categories = radarCategories();
+  const keyGap = story ? 32 : 22;
+  let row = [], rowWidth = 0;
+  function drawCategoryRow(){
+    let x = (W-rowWidth)/2;
+    for(const {cat,width} of row){
+      headerMarkup += `<circle cx="${x+6}" cy="${y-keySize*.32}" r="5" fill="${escapeXml(cat.color)}"/>`;
+      headerMarkup += text(cat.name,x+20,y,RADAR_BODY,700,keySize,width-18,'#D4DBE6');
+      x += width+keyGap;
+    }
+  }
+  for(const cat of categories){
+    const width = Math.min(headerWidth,22+textWidth(cat.name,`700 ${keySize}px ${RADAR_BODY}`));
+    if(row.length && ((story && categories.length<=4) || rowWidth+keyGap+width>headerWidth)){
+      drawCategoryRow();
+      row=[]; rowWidth=0;
+      y+=keySize+(story ? 13 : 9);
+    }
+    rowWidth += (row.length ? keyGap : 0)+width;
+    row.push({cat,width});
+  }
+  drawCategoryRow();
+  const headerEnd = y+(story ? 28 : 12);
+  headerMarkup += `<path d="M ${margin} ${headerEnd} H ${W-margin}" stroke="#CDA653" stroke-opacity=".55"/>`;
 
-  /* ---- Encabezado compacto: nombre (izq) + bandera (der) arriba;
-     club/rol debajo; competición/temporada en una tercera línea más chica
-     y en color secundario. Todo responsive vía medición real de texto. ---- */
-  const flagH = 38, flagW = flagDataUri ? flagH * flagAspect : 0;
-  const flagGap = flagDataUri ? 14 : 0;
-  const nameMaxW = W - MARGIN * 2 - flagW - flagGap;
-  const nameFamily = RADAR_NAME;
-  const nameSize = titleText ? fitFontSize(titleText, nameMaxW, nameFamily, 700, 46, 22) : 46;
-
-  const clubMaxW = W - MARGIN * 2;
-  const clubFamily = RADAR_BODY;
-  const clubSize = clubRoleLine ? fitFontSize(clubRoleLine, clubMaxW, clubFamily, 700, 23, 13) : 23;
-  const compSize = percentileLine ? fitFontSize(percentileLine, clubMaxW, clubFamily, 400, 18, 12) : 18;
-
-  let headerMarkup = '';
-  if(titleText){
-    headerMarkup += `<text x="${MARGIN}" y="52" text-anchor="start" font-family="${nameFamily}" font-weight="700" font-size="${nameSize}" fill="#CDA653">${escapeXml(titleText)}</text>`;
-  }
-  if(flagDataUri){
-    const flagY = 52 - flagH * 0.78;
-    headerMarkup += `<image href="${flagDataUri}" x="${W - MARGIN - flagW}" y="${flagY}" width="${flagW}" height="${flagH}" preserveAspectRatio="xMidYMid slice" rx="3"/>`;
-  }
-  if(clubRoleLine){
-    headerMarkup += `<text x="${MARGIN}" y="91" text-anchor="start" font-family="${clubFamily}" font-weight="700" font-size="${clubSize}" fill="#E0E4EC">${escapeXml(clubRoleLine)}</text>`;
-  }
-  if(percentileLine){
-    headerMarkup += `<text x="${MARGIN}" y="119" text-anchor="start" font-family="${clubFamily}" font-weight="500" font-size="${compSize}" fill="#929BAA">${escapeXml(percentileLine)}</text>`;
-  }
-  if(playerFacts){
-    const factsSize = fitFontSize(playerFacts, clubMaxW, clubFamily, 400, 17, 12);
-    headerMarkup += `<text x="${MARGIN}" y="151" font-family="${clubFamily}" font-weight="500" font-size="${factsSize}" fill="#AFB9C9">${escapeXml(playerFacts)}</text>`;
-  }
-  headerMarkup += `<path d="M ${MARGIN} 170 H ${W - MARGIN}" stroke="#CDA653" stroke-opacity=".55"/>`;
-
-  const footerY0 = contentOffset + HEADER_H + WHEEL_H;
-  let footerMarkup = `<text x="${MARGIN}" y="${footerY0+38}" fill="#C2CAD7" font-family="${clubFamily}" font-size="17">Fuente: Wyscout</text>`;
-  const context = comparisonContextLabel();
-  const contextWidth = W - 2 * MARGIN - 260;
-  const contextFit = textWidth(context, `400 15px ${clubFamily}`) > contextWidth ? ` textLength="${contextWidth}" lengthAdjust="spacingAndGlyphs"` : '';
-  footerMarkup += `<text x="${MARGIN}" y="${footerY0+61}" fill="#A5AFC0" font-family="${clubFamily}" font-size="15"${contextFit}>${escapeXml(context)}</text>`;
-  if(extractionDate) footerMarkup += `<text x="${MARGIN}" y="${footerY0+83}" fill="#A5AFC0" font-family="${clubFamily}" font-size="15">Extracción: ${escapeXml(extractionDate)}</text>`;
-  footerMarkup += `<text x="${MARGIN}" y="${H-38}" fill="#B8C2D1" font-family="${clubFamily}" font-size="17">${escapeXml(radarCredit())}</text>`;
-  const legendItems = RADAR_LEGEND.map(([color,label]) => ({color,label}));
-  const legendFont = `700 17px ${clubFamily}`;
-  const swatch = 13, swatchGap = 9, itemGap = 24;
-  const legendRows = [legendItems.slice(0,2), legendItems.slice(2)];
-  const rowWidths = legendRows.map(row =>
-    row.reduce((sum, it) => sum + swatch + swatchGap + textWidth(it.label, legendFont), 0) + itemGap * (row.length - 1)
-  );
-  const legendBlockW = Math.max(...rowWidths);
-  const legendStartX = (W - MARGIN) - legendBlockW;
-  const legendRowYs = [footerY0 + 38, footerY0 + 62];
-  legendRows.forEach((row, ri) => {
-    let x = legendStartX;
-    const y = legendRowYs[ri];
-    row.forEach(it => {
-      footerMarkup += `<rect x="${x}" y="${y - swatch + 2}" width="${swatch}" height="${swatch}" rx="2" fill="${it.color}"/>`;
-      footerMarkup += `<text x="${x + swatch + swatchGap}" y="${y + 3}" text-anchor="start" font-family="${clubFamily}" font-weight="600" font-size="17" fill="#C2CAD7">${escapeXml(it.label)}</text>`;
-      x += swatch + swatchGap + textWidth(it.label, legendFont) + itemGap;
-    });
+  const creditY = H-(story ? 72 : 19);
+  const creditSize = story ? 24 : square ? 16 : 19;
+  const footSize = story ? 28 : square ? 17 : 20;
+  const step = story ? 44 : square ? 23 : 28;
+  const details = ['Fuente: Wyscout',MEDIAN_NOTE];
+  if(extractionDate) details.push('Extracción: '+extractionDate);
+  const footBottom = creditY-creditSize-(story ? 34 : 12);
+  const detailsTop = footBottom-(details.length-1)*step-footSize;
+  const footerTop = detailsTop-(story ? 155 : 0);
+  let footerMarkup = text(radarCredit(),margin,creditY,RADAR_BODY,400,creditSize,usable,'#BCC5D3');
+  const legendWidth = story ? 360 : 252;
+  details.forEach((line,i) => {
+    footerMarkup += text(line,margin,detailsTop+footSize+i*step,RADAR_BODY,i===0 ? 700 : 400,
+      footSize,story ? usable : usable-legendWidth-24,i===0 ? '#DBE1EB' : '#B6C0D0');
   });
+  if(story){
+    footerMarkup += text('Percentiles dentro del grupo',margin,footerTop+30,RADAR_BODY,700,30,usable,'#E0E4EC');
+    RADAR_LEGEND.forEach(([color,label],i) => {
+      const cell = usable/4, x=margin+i*cell;
+      footerMarkup += `<rect x="${x}" y="${footerTop+56}" width="${cell-16}" height="6" rx="3" fill="${color}"/>`;
+      footerMarkup += text(label,x,footerTop+102,RADAR_BODY,700,30,cell-16,'#D4DBE6');
+    });
+  }else RADAR_LEGEND.forEach(([color,label],i) => {
+    const x=W-margin-legendWidth+(i%2)*legendWidth/2, cy=footerTop+footSize+Math.floor(i/2)*step;
+    const side=story ? 18 : 13;
+    footerMarkup += `<rect x="${x}" y="${cy-side}" width="${side}" height="${side}" rx="3" fill="${color}"/>`;
+    footerMarkup += text(label,x+side+8,cy,RADAR_BODY,700,footSize,legendWidth/2-side-12,'#D4DBE6');
+  });
+
+  // La caja se calcula sobre los rótulos y el anillo, sin el margen del SVG interactivo.
+  const halfW=Number(svgClone.dataset.halfWidth), halfH=Number(svgClone.dataset.halfHeight);
+  const gap = story ? 24 : 7;
+  const chartTop = headerEnd+gap, chartBottom = footerTop-gap;
+  const scale = Math.min((W-2*(story ? 16 : 12))/(2*halfW),(chartBottom-chartTop)/(2*halfH));
+  const cx = W/2, cy = (chartTop+chartBottom)/2;
+  const wheelGroup = wheelOuter.replace(/^<svg[^>]*>/i,
+    `<g transform="translate(${cx} ${cy}) scale(${scale}) translate(${-CX} ${-CY})">`).replace(/<\/svg>$/i,'</g>');
 
   const wrapper = `
     <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
       <rect x="0" y="0" width="${W}" height="${H}" fill="#0D101A"/>
-      <g transform="translate(0, ${contentOffset.toFixed(2)})">${headerMarkup}</g>
+      ${headerMarkup}
 
       ${wheelGroup}
 
