@@ -10,8 +10,8 @@ import { renderShortlistView } from './shortlist.js';
    buildMetricLayout O(n), debounce, fix ordinal y mejoras de render.
    ========================================================================= */
 
-const PALETTE = ['#5B85D6','#4C9A6E','#C79A52','#BC5049','#8A72C2','#3F9AA8','#B96E8C','#7C9C4A'];
-const BUCKET = { elite:'#5B85D6', above:'#4C9A6E', avg:'#C79A52', below:'#BC5049' };
+const PALETTE = ['#6089D8','#4B9973','#C9A052','#C15C5C','#8A72C2','#3F9AA8','#B96E8C','#7C9C4A'];
+const BUCKET = { elite:'#6089D8', above:'#4B9973', avg:'#C9A052', below:'#C15C5C' };
 
 /* País a mostrar: prioriza la columna de nacionalidad detectada en el
    Excel (Birth country / Passport country); si no hay o no matchea a un
@@ -68,6 +68,7 @@ const state = {
   minutesCol: null,
   footCol: null,
   ageCol: null,
+  heightCol: null,
   nationCol: null,
   passportCol: null,
   birthCol: null,
@@ -89,6 +90,7 @@ const state = {
   profileColumns: { age:true, minutes:true, club:true, foot:false, nationality:false, shortlisted:true },
   shortlistView: 'table',   // 'table' | 'kanban'
   shortlistId: null,        // lista de seguimiento vinculada al Excel activo
+  exportFormat: '4:5',
 };
 
 const SHORTLIST_STORAGE_KEY = 'ruedaPercentiles_shortlist_v1';
@@ -171,7 +173,7 @@ function resolveColumnFromHeaders(headers, requested, numericOnly = false){
 
 function remapSavedColumns(){
   const remap = (value, numeric = false) => resolveColumnFromHeaders(state.headers, value, numeric) || value;
-  ['playerCol', 'teamCol', 'posCol', 'minutesCol', 'footCol', 'ageCol', 'birthCol', 'passportCol', 'nationCol'].forEach(key => {
+  ['playerCol', 'teamCol', 'posCol', 'minutesCol', 'footCol', 'ageCol', 'heightCol', 'birthCol', 'passportCol', 'nationCol'].forEach(key => {
     if(state[key]) state[key] = remap(state[key]);
   });
   state.filters.forEach(filter => { if(filter.col) filter.col = remap(filter.col); });
@@ -293,6 +295,7 @@ async function ingestRows(json){
   state.minutesCol = findCol(['minutes played','minutos jugados','minutos','minutes','mins']) || state.minutesCol;
   state.footCol = findCol(['foot', 'preferred foot', 'pie', 'pierna hábil', 'pierna habil']) || state.footCol;
   state.ageCol = findCol(['age','edad']) || state.ageCol;
+  state.heightCol = findCol(['height', 'altura']) || state.heightCol;
   state.birthCol = findCol(['birth country', 'país de nacimiento']) || state.birthCol;
   state.passportCol = findCol(['passport country', 'nationality', 'nacionalidad']) || state.passportCol;
   state.nationCol = state.birthCol || state.passportCol; // alias legado, ya no se usa para resolver bandera
@@ -513,15 +516,7 @@ function selectPlayerForWheel(row){
 
 // ordinal corregido y robusto
 function ordinal(n){
-  if(typeof n !== 'number' || !isFinite(n)) return String(n);
-  const v = n % 100;
-  if (v >= 11 && v <= 13) return n + 'th';
-  switch (n % 10) {
-    case 1: return n + 'st';
-    case 2: return n + 'nd';
-    case 3: return n + 'rd';
-    default: return n + 'th';
-  }
+  return (typeof n === 'number' && isFinite(n)) ? `P${Math.round(n)}` : '—';
 }
 
 /* Posición exacta del jugador dentro del grupo para una métrica (mismo
@@ -570,9 +565,8 @@ function fmtVal(v){
 
 function formatPlayerTitle(){
   const name = String(state.meta.displayName || '').trim();
-  const age = String(state.meta.age || '').trim();
   if(!name) return '—';
-  return `${name.toUpperCase()}${age ? ` (${age})` : ''}`;
+  return name.toUpperCase();
 }
 
 /* Igual que formatPlayerTitle() pero para un jugador cualquiera del modo
@@ -1051,13 +1045,10 @@ function buildStep3(){
       const invertBtn = el('div', {class:'toggle' + (m.invert?' on':''), text:'menor=mejor', title:'Invertir: valores bajos son mejores (ej. faltas, tarjetas)', onclick:()=>{
         m.invert = !m.invert; invertBtn.classList.toggle('on');
       }});
-      const wideBtn = el('div', {class:'toggle' + (m.wide?' on':''), text:'clave', title:'Métrica clave: ocupa un sector más ancho en la rueda', onclick:()=>{
-        m.wide = !m.wide; wideBtn.classList.toggle('on');
-      }});
       const delM = el('button', {class:'btn-icon', html:'&times;', onclick:()=>{
         cat.metrics.splice(mi,1); renderSidebar();
       }});
-      return el('div', {class:'metric-row'}, [labelWrap, invertBtn, wideBtn, delM]);
+      return el('div', {class:'metric-row'}, [labelWrap, invertBtn, delM]);
     });
 
     const addMetric = el('button', {class:'btn-ghost', text:'+ Elegir métricas', disabled, onclick:()=>{
@@ -1074,7 +1065,7 @@ function buildStep3(){
     renderSidebar();
   }}));
 
-  children.push(el('div', {class:'helptext', text:'Cada categoría es un grupo angular de la rueda (ej: Defensivo, Creación). "menor=mejor" invierte el percentil para métricas como faltas o tarjetas. "clave" ensancha el sector.'}));
+  children.push(el('div', {class:'helptext', text:'Cada categoría se muestra como un arco exterior. Todas las métricas ocupan el mismo ancho angular; "menor=mejor" invierte el percentil para faltas o tarjetas.'}));
 
   return stepShell(3, 'Categorías y métricas', children);
 }
@@ -1192,7 +1183,26 @@ function buildStep4(){
       textField('Club', 'club'),
       textField('Temporada', 'season', '2026'),
     ]),
+    textField('Fecha de extracción', 'extractionDate', 'dd/mm/aaaa'),
   );
+
+  const crestInput = el('input', {type:'file', accept:'image/png,image/svg+xml,image/webp,image/jpeg', style:'display:none;'});
+  crestInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { state.meta.crestDataUri = reader.result; renderMain(); };
+    reader.readAsDataURL(file);
+  });
+  const crestRow = el('div', {style:'display:flex;align-items:center;gap:8px;margin-top:12px;'}, [
+    el('button', {class:'btn btn-sm', type:'button', text:state.meta.crestDataUri ? 'Cambiar escudo' : 'Cargar escudo', onclick:()=>crestInput.click()}),
+    state.meta.crestDataUri
+      ? el('button', {class:'btn-icon', type:'button', html:'&times;', title:'Quitar escudo', onclick:()=>{ delete state.meta.crestDataUri; renderMain(); }} )
+      : null,
+    el('span', {text:state.meta.crestDataUri ? 'Escudo listo para el radar y PNG.' : 'Opcional · PNG, SVG, WebP o JPG con fondo transparente.', style:'font-size:10.5px;color:var(--ink-faint);'}),
+    crestInput,
+  ]);
+  children.push(el('div', {}, [el('label', {class:'field-label', text:'Escudo del club'}), crestRow]));
 
   const genBtn = el('button', {class:'btn-gold', text:'Generar gráfico', style:'width:100%;margin-top:14px;padding:11px;font-size:13px;border-radius:8px;', disabled: (!state.rows.length || !state.playerCol || !state.categories.some(c=>c.metrics.some(m=>m.col))), onclick: generateWheel});
   children.push(genBtn);
@@ -1205,16 +1215,18 @@ function buildStep4(){
    ======================================================================== */
 
 const CX = 350, CY = 350;
-const R_HOLE = 68;       // radio del círculo central (más chico ahora que quedó vacío: le da más protagonismo a los sectores)
+const R_HOLE = 68;
 const R_MAX = 262;       // radio máximo que puede alcanzar un sector (100%)
 const R_RING_IN = 272;   // anillo fino de categoría (inicio)
 const R_RING_OUT = 282;  // anillo fino de categoría (fin)
-const R_BADGE = 302;     // radio del badge de percentil
-const R_VALUE = 320;     // radio del valor crudo
-const R_LABEL = 344;     // radio del texto de la métrica
-const R_CATLABEL = 378;  // nombre de categoría — banda propia, la más externa de todas
-const GAP_METRIC = 1.6;  // grados entre métricas de una misma categoría
-const GAP_CAT = 6;       // grados entre categorías
+const R_BADGE = 302;
+const R_VALUE = 322;
+const R_LABEL = 347;
+const R_CATLABEL = 378;
+// Todos los sectores ocupan el mismo ángulo y todos los cortes la misma
+// separación. Las categorías se distinguen exclusivamente por su arco.
+const GAP_METRIC = 2;
+const GAP_CAT = 2;
 
 function deg2rad(d){ return (d * Math.PI) / 180; }
 function polar(r, angleDeg){
@@ -1364,18 +1376,15 @@ function buildMetricLayout(){
   const catsWithMetrics = state.categories.filter(c => c.metrics.some(m=>m.col));
   if(catsWithMetrics.length === 0) return { flat: [], catSpans: [] };
 
-  const weightOf = (m) => m.wide ? 1.45 : 1;
-  let totalWeight = 0;
-  let internalGaps = 0;
+  let metricCount = 0;
   catsWithMetrics.forEach(c => {
     const metrics = c.metrics.filter(m => m.col);
-    internalGaps += Math.max(0, metrics.length - 1);
-    metrics.forEach(m => totalWeight += weightOf(m));
+    metricCount += metrics.length;
   });
 
-  const totalGapDeg = catsWithMetrics.length * GAP_CAT + internalGaps * GAP_METRIC;
+  const totalGapDeg = metricCount * GAP_METRIC;
   const remaining = Math.max(360 - totalGapDeg, 10);
-  const perWeight = remaining / totalWeight;
+  const spanPerMetric = remaining / metricCount;
 
   let angle = -90; // empieza arriba
   const catSpans = [];
@@ -1385,15 +1394,14 @@ function buildMetricLayout(){
     if(!metrics.length) return;
     const catStart = angle;
     metrics.forEach((m, i) => {
-      const span = weightOf(m) * perWeight;
+      const span = spanPerMetric;
       const a1 = angle;
       const a2 = angle + span;
       flat.push({ cat, m, angles: { a1, a2 } });
-      angle = a2 + (i < metrics.length -1 ? GAP_METRIC : 0);
+      angle = a2 + GAP_METRIC;
     });
-    const catEnd = angle;
+    const catEnd = angle - GAP_METRIC;
     catSpans.push({ cat, a1: catStart, a2: catEnd });
-    angle = catEnd + GAP_CAT;
   });
 
   return { flat, catSpans };
@@ -1439,10 +1447,11 @@ function curvedArcText(svg, radius, angle, text, opts={}){
 }
 
 function curvedCategoryLabel(svg, defs, cat, a1, a2, idx){
-  curvedArcText(svg, R_CATLABEL, (a1+a2)/2, cat.name.toUpperCase(), {
-    fill:cat.color, size:10.5, weight:700,
-    maxSpan:Math.abs(a2-a1)*0.72, degPerChar:1.45, minSpan:10
-  });
+  const spanRad = Math.abs(a2-a1) * Math.PI / 180;
+  svg.appendChild(radialText(R_CATLABEL, (a1+a2)/2, cat.name.toUpperCase(), {
+    fill:'#929BAA', size:10.5, weight:700,
+    maxWidth:R_CATLABEL * spanRad * .78, spacing:'0.15px'
+  }));
 }
 
 function renderWheelSVG(tooltipEl, playerRow, interactive){
@@ -1455,9 +1464,10 @@ function renderWheelSVG(tooltipEl, playerRow, interactive){
   const defs = svgEl('defs', {});
   svg.appendChild(defs);
 
-  // fondo sutil de anillos guía
-  [R_HOLE+30, R_HOLE+70, R_HOLE+110, R_HOLE+150, R_MAX].forEach(r => {
-    svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r, fill:'none', stroke:'#1B2233', 'stroke-width':1, 'stroke-dasharray':'2,4' }));
+  // Referencia visual explícita: P25, P50, P75 y P100.
+  [25, 50, 75, 100].forEach(pct => {
+    const r = R_HOLE + (pct / 100) * (R_MAX - R_HOLE);
+    svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r, fill:'none', stroke:'#303949', 'stroke-width':pct===100 ? 1.2 : 1, 'stroke-dasharray':pct===100 ? '0' : '2,5', opacity:'0.78' }));
   });
 
   // sectores de métricas
@@ -1495,34 +1505,38 @@ function renderWheelSVG(tooltipEl, playerRow, interactive){
 
     const mid = (angles.a1 + angles.a2) / 2;
     const spanRad = (angles.a2 - angles.a1) * Math.PI / 180;
-    const badgeMaxW = R_BADGE * spanRad * 0.92;
-    const valueMaxW = R_VALUE * spanRad * 0.92;
-    const labelMaxW = R_LABEL * spanRad * 0.88;
+    const badgeMaxW = R_BADGE * spanRad * 0.90;
+    const valueMaxW = R_VALUE * spanRad * 0.90;
+    const labelMaxW = R_LABEL * spanRad * 0.82;
 
-    const wedgeSpan = Math.abs(angles.a2 - angles.a1);
-    curvedArcText(wedgeGroup, R_BADGE, mid, pct===null ? '—' : ordinal(pct), {
-      fill:color, size:12.5, weight:700, mono:true, maxSpan:wedgeSpan*0.78, degPerChar:1.6
-    });
-    curvedArcText(wedgeGroup, R_VALUE, mid, fmtVal(val), {
-      fill:'#9AA3B5', size:9.5, mono:true, maxSpan:wedgeSpan*0.78, degPerChar:1.35
-    });
+    wedgeGroup.appendChild(radialText(R_BADGE, mid, pct===null ? '—' : ordinal(pct), {
+      fill:color, size:14, weight:700, mono:true, maxWidth:badgeMaxW, spacing:'0'
+    }));
+    wedgeGroup.appendChild(radialText(R_VALUE, mid, fmtVal(val), {
+      fill:'#B5BECD', size:10.5, mono:true, maxWidth:valueMaxW, spacing:'0'
+    }));
     const label = m.label || m.col;
-    curvedArcText(wedgeGroup, R_LABEL, mid, label, {
-      fill:'#AEB6C8', size:10, weight:600, maxSpan:wedgeSpan*0.84, degPerChar:1.35
-    });
+    wedgeGroup.appendChild(radialText(R_LABEL, mid, label, {
+      fill:'#E0E4EC', size:11.5, weight:600, maxWidth:labelMaxW, spacing:'0'
+    }));
     svg.appendChild(wedgeGroup);
   });
 
-  // anillo fino de categoría + etiqueta curvada
+  // Arcos de categoría neutros: no compiten con el rendimiento.
   catSpans.forEach(({cat, a1, a2}, idx) => {
-    svg.appendChild(svgEl('path', { d: sectorPath(R_RING_IN, R_RING_OUT, a1+0.6, a2-0.6), fill: cat.color }));
+    svg.appendChild(svgEl('path', { d: sectorPath(R_RING_IN, R_RING_OUT, a1+0.6, a2-0.6), fill:'#596273', opacity:'0.9' }));
     curvedCategoryLabel(svg, defs, cat, a1, a2, idx);
   });
 
-  // círculo central — deliberadamente vacío (solo borde), igual en web y
-  // en el PNG exportado.
-  svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r:R_HOLE, fill:'#121826', stroke:'#C9A353', 'stroke-width':2 }));
-  svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r:R_HOLE-8, fill:'none', stroke:'#2A3448', 'stroke-width':1 }));
+  // Círculo central: sólo el escudo cargado por el usuario. Si no hay uno,
+  // permanece deliberadamente limpio.
+  svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r:R_HOLE, fill:'#171D2B', stroke:'#CDA653', 'stroke-width':1.5 }));
+  const crest = state.meta.crestDataUri;
+  if(crest){
+    const size = Math.round((R_HOLE * 2) * .66);
+    svg.appendChild(svgEl('image', { href:crest, x:CX-size/2, y:CY-size/2, width:size, height:size, preserveAspectRatio:'xMidYMid meet', opacity:'0.88' }));
+  }
+  svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r:R_HOLE-7, fill:'none', stroke:'#303949', 'stroke-width':1 }));
 
   return svg;
 }
@@ -1614,10 +1628,20 @@ function renderMain(){
   const compSeason = [state.meta.competition || '', state.meta.season || ''].filter(Boolean).join(' ');
   const groupSuffix = (state.meta.groupLabel || '').trim();
   const percentileLine = ['Percentiles' + (groupSuffix ? ` ${groupSuffix}` : ''), compSeason].filter(Boolean).join(' | ');
+  const height = state.heightCol ? String(state.selectedRow[state.heightCol] ?? '').trim() : '';
+  const foot = state.footCol ? String(state.selectedRow[state.footCol] ?? '').trim() : '';
+  const minutes = state.minutesCol ? numVal(state.selectedRow, state.minutesCol) : null;
+  const playerFacts = [
+    state.meta.age ? `Edad ${state.meta.age}` : '',
+    height ? `Altura ${height}` : '',
+    foot ? `Pie ${foot}` : '',
+    minutes !== null ? `${Math.round(minutes).toLocaleString('es-AR')} min` : '',
+  ].filter(Boolean).join(' · ');
   const titleBlock = el('div', {style:'min-width:0;'}, [
-    el('h2', {text: formatPlayerTitle(), style:'margin:0;font-family:var(--font-display);font-size:24px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold);'}),
+    el('h2', {text: formatPlayerTitle(), style:'margin:0;font-family:var(--font-display);font-size:25px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold);letter-spacing:0;'}),
     clubRoleLine ? el('div', {text: clubRoleLine, style:'color:var(--ink);font-size:14.5px;margin-top:6px;font-weight:700;letter-spacing:.1px;'}) : null,
     percentileLine ? el('div', {text: percentileLine, style:'color:var(--ink-faint);font-size:11px;margin-top:3px;font-weight:500;'}) : null,
+    playerFacts ? el('div', {text:playerFacts, style:'color:var(--ink-dim);font-size:10.5px;margin-top:8px;font-family:var(--font-mono);'}):null,
   ]);
   const countryName = resolveCountryName();
   const fifaCode = countryToFifaCode(countryName);
@@ -1638,7 +1662,7 @@ function renderMain(){
     }}),
   ]);
   card.appendChild(shortlistAction);
-  card.appendChild(el('div', {style:'height:1px;background:linear-gradient(90deg, var(--gold), transparent);margin:0 4px 10px;'}));
+  card.appendChild(el('div', {style:'height:1px;background:var(--gold);opacity:.65;margin:0 4px 10px;'}));
 
 
   // svg — sin contenido en el círculo central (igual que el PNG), tamaño
@@ -1654,16 +1678,26 @@ function renderMain(){
   // footer — mismas dos líneas a la izquierda y leyenda en grilla 2x2 a la
   // derecha que en el PNG, sin textos de interacción ("tocá...") para que
   // web y export se vean idénticos.
+  const minimumMinutes = state.filters
+    .filter(f => f.col === state.minutesCol && ['>=','>'].includes(f.op) && String(f.val || '').trim())
+    .map(f => `${f.op} ${f.val} min`).join(' · ');
+  const groupInfo = [
+    `Fuente: Wyscout`,
+    compSeason || '',
+    `${groupRows().length} jugadores`,
+    minimumMinutes ? `Mínimo ${minimumMinutes}` : '',
+    `Extracción: ${state.meta.extractionDate || 'no indicada'}`,
+  ].filter(Boolean).join(' · ');
   const footer = el('div', {style:'padding:10px 4px 2px;border-top:1px solid var(--border);margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;'});
   const footerLeft = el('div', {}, [
-    el('div', {text: `Generado ${new Date().toLocaleDateString('es-AR')}`, style:'color:var(--ink-dim);font-size:11px;font-weight:600;'}),
-    el('div', {text: 'Sector más ancho = métrica principal del perfil · tocá cualquier métrica para ver el ranking completo', style:'color:var(--ink-faint);font-size:10px;margin-top:4px;'}),
+    el('div', {text: groupInfo, style:'color:var(--ink-dim);font-size:10.5px;font-weight:500;'}),
+    el('div', {text: 'Rueda de Percentiles · Scouting', style:'color:var(--ink-faint);font-size:10px;margin-top:4px;letter-spacing:.15px;'}),
   ]);
   const legend = el('div', {style:'display:grid;grid-template-columns:repeat(2, auto);gap:5px 16px;'}, [
-    legendItem(BUCKET.elite, 'Elite · top 10%'),
-    legendItem(BUCKET.above, 'Por encima del promedio · 65-89'),
-    legendItem(BUCKET.avg, 'Promedio · 34-64'),
-    legendItem(BUCKET.below, 'Por debajo del promedio · bottom 33%'),
+    legendItem(BUCKET.elite, 'Top 10% · P90–P100'),
+    legendItem(BUCKET.above, 'P65–P89'),
+    legendItem(BUCKET.avg, 'P34–P64'),
+    legendItem(BUCKET.below, 'P0–P33'),
   ]);
   footer.appendChild(footerLeft);
   footer.appendChild(legend);
@@ -1683,7 +1717,12 @@ function renderMain(){
   const bar = el('div', {id:'export-bar'}, [
     el('button', {class:'btn', text:'Guardar configuración', onclick:exportConfig}),
     el('button', {class:'btn', text:'Cargar configuración', onclick:()=>document.getElementById('cfg-input').click()}),
-    el('button', {class:'btn btn-gold', text:'Descargar PNG', onclick:()=>exportPNG()}),
+    (() => {
+      const select = el('select', {style:'width:auto;', onchange:e=>{ state.exportFormat=e.target.value; }});
+      [['4:5','PNG 4:5 · 1080×1350'],['1:1','PNG 1:1 · 1080×1080'],['9:16','PNG 9:16 · 1080×1920']].forEach(([value,label]) => select.appendChild(opt(value,label,state.exportFormat===value)));
+      return select;
+    })(),
+    el('button', {class:'btn btn-gold', text:'Descargar PNG', onclick:()=>exportPNG(state.exportFormat)}),
   ]);
   const cfgInput = el('input', {type:'file', accept:'.json', id:'cfg-input', style:'display:none;', onchange:(e)=>{
     const f = e.target.files[0]; if(f) importConfig(f);
@@ -1755,7 +1794,7 @@ function renderRankingPanel(){
     const summary = el('div', {class:'fade-in', style:'padding:10px 4px 14px;border-bottom:1px solid var(--border);margin-bottom:10px;'}, [
       el('div', {style:'display:flex;align-items:baseline;gap:6px;'}, [
         el('span', {text: ordinal(myPct), style:`font-family:var(--font-display);font-size:40px;font-weight:700;line-height:1;color:${color};`}),
-        el('span', {text:'percentile', style:'color:var(--ink-faint);font-size:12px;font-weight:600;margin-left:2px;'}),
+        el('span', {text:'percentil', style:'color:var(--ink-faint);font-size:12px;font-weight:600;margin-left:2px;'}),
       ]),
       el('div', {style:'display:flex;flex-direction:column;gap:3px;margin-top:8px;font-size:12px;'}, [
         el('div', {style:'display:flex;justify-content:space-between;max-width:220px;'}, [
@@ -1877,7 +1916,7 @@ function renderDistributionView(rows, myVal){
 }
 
 /* ---- Export PNG con identidad "informe editorial" (Wyscout/Hudl/Opta) ---- */
-async function exportPNG(){
+async function exportPNG(format = state.exportFormat || '4:5'){
   const svg = document.getElementById('wheel-svg');
   if(!svg){ alert('Nada para exportar'); return; }
 
@@ -1895,7 +1934,7 @@ async function exportPNG(){
   const compSeason = [state.meta.competition || '', state.meta.season || ''].filter(Boolean).join(' ');
   const groupSuffix = (state.meta.groupLabel || '').trim();
   const percentileLine = ['Percentiles' + (groupSuffix ? ` ${groupSuffix}` : ''), compSeason].filter(Boolean).join(' | ');
-  const genDate = `Generado ${new Date().toLocaleDateString('es-AR')}`;
+  const extractionDate = state.meta.extractionDate || 'no indicada';
 
   // Bandera: la traemos como data URI en base64 ANTES de armar el SVG.
   // Si la embebiéramos como <image href="https://flagcdn.com/..."> el
@@ -1949,64 +1988,71 @@ async function exportPNG(){
     return size;
   }
 
-  // Conserva todo el viewBox de la rueda (790x790 con -45 de margen interno),
-  // el gráfico radial en sí no se toca: solo el layout alrededor.
-  const W = 790;
-  const WHEEL_H = 790;
-  const MARGIN = 50;
-  const HEADER_H = 108;
-  const FOOTER_H = 78;
-  const H = HEADER_H + WHEEL_H + FOOTER_H;
-
-  const wheelGroup = wheelOuter.replace(/^<svg[^>]*>/i, `<g transform="translate(45, ${HEADER_H + 45})">`).replace(/<\/svg>$/i, '</g>');
+  const layouts = {
+    '4:5': { w:1080, h:1350, header:178, footer:176 },
+    '1:1': { w:1080, h:1080, header:150, footer:150 },
+    '9:16': { w:1080, h:1920, header:190, footer:180 },
+  };
+  const layout = layouts[format] || layouts['4:5'];
+  const W = layout.w, H = layout.h, MARGIN = 60;
+  const HEADER_H = layout.header, FOOTER_H = layout.footer;
+  const WHEEL_H = Math.min(W - MARGIN * 2, H - HEADER_H - FOOTER_H);
+  const contentOffset = Math.max(0, (H - HEADER_H - WHEEL_H - FOOTER_H) / 2);
+  const wheelScale = WHEEL_H / 790;
+  const wheelX = (W - WHEEL_H) / 2 + 45 * wheelScale;
+  const wheelY = contentOffset + HEADER_H + 45 * wheelScale;
+  const wheelGroup = wheelOuter.replace(/^<svg[^>]*>/i, `<g transform="translate(${wheelX.toFixed(2)}, ${wheelY.toFixed(2)}) scale(${wheelScale.toFixed(5)})">`).replace(/<\/svg>$/i, '</g>');
 
   /* ---- Encabezado compacto: nombre (izq) + bandera (der) arriba;
      club/rol debajo; competición/temporada en una tercera línea más chica
      y en color secundario. Todo responsive vía medición real de texto. ---- */
-  const flagH = 28, flagW = flagDataUri ? flagH * flagAspect : 0;
+  const flagH = 38, flagW = flagDataUri ? flagH * flagAspect : 0;
   const flagGap = flagDataUri ? 14 : 0;
   const nameMaxW = W - MARGIN * 2 - flagW - flagGap;
   const nameFamily = "'Space Grotesk', sans-serif";
-  const nameSize = titleText ? fitFontSize(titleText, nameMaxW, nameFamily, 700, 26, 16) : 26;
+  const nameSize = titleText ? fitFontSize(titleText, nameMaxW, nameFamily, 700, 36, 20) : 36;
 
   const clubMaxW = W - MARGIN * 2;
   const clubFamily = "'Inter', sans-serif";
-  const clubSize = clubRoleLine ? fitFontSize(clubRoleLine, clubMaxW, clubFamily, 700, 16, 11) : 16;
-  const compSize = percentileLine ? fitFontSize(percentileLine, clubMaxW, clubFamily, 500, 12, 9.5) : 12;
+  const clubSize = clubRoleLine ? fitFontSize(clubRoleLine, clubMaxW, clubFamily, 700, 20, 12) : 20;
+  const compSize = percentileLine ? fitFontSize(percentileLine, clubMaxW, clubFamily, 500, 15, 10) : 15;
 
   let headerMarkup = '';
   if(titleText){
-    headerMarkup += `<text x="${MARGIN}" y="34" text-anchor="start" font-family="${nameFamily}" font-weight="700" font-size="${nameSize}" fill="#C9A353">${escapeXml(titleText)}</text>`;
+    headerMarkup += `<text x="${MARGIN}" y="52" text-anchor="start" font-family="${nameFamily}" font-weight="700" font-size="${nameSize}" fill="#CDA653">${escapeXml(titleText)}</text>`;
   }
   if(flagDataUri){
-    const flagY = 34 - flagH * 0.78;
+    const flagY = 52 - flagH * 0.78;
     headerMarkup += `<image href="${flagDataUri}" x="${W - MARGIN - flagW}" y="${flagY}" width="${flagW}" height="${flagH}" preserveAspectRatio="xMidYMid slice" rx="3"/>`;
   }
   if(clubRoleLine){
-    headerMarkup += `<text x="${MARGIN}" y="59" text-anchor="start" font-family="${clubFamily}" font-weight="700" font-size="${clubSize}" fill="#D7DCE6">${escapeXml(clubRoleLine)}</text>`;
+    headerMarkup += `<text x="${MARGIN}" y="91" text-anchor="start" font-family="${clubFamily}" font-weight="700" font-size="${clubSize}" fill="#E0E4EC">${escapeXml(clubRoleLine)}</text>`;
   }
   if(percentileLine){
-    headerMarkup += `<text x="${MARGIN}" y="79" text-anchor="start" font-family="${clubFamily}" font-weight="500" font-size="${compSize}" fill="#6B7280">${escapeXml(percentileLine)}</text>`;
+    headerMarkup += `<text x="${MARGIN}" y="119" text-anchor="start" font-family="${clubFamily}" font-weight="500" font-size="${compSize}" fill="#929BAA">${escapeXml(percentileLine)}</text>`;
   }
-  headerMarkup += `<path d="M ${MARGIN} 94 H ${W - MARGIN}" stroke="#C9A353" stroke-opacity="0.55" stroke-width="1"/>`;
+  headerMarkup += `<path d="M ${MARGIN} 143 H ${W - MARGIN}" stroke="#CDA653" stroke-opacity="0.6" stroke-width="1"/>`;
 
-  /* ---- Pie de página: igual que en la web — Generado + nota a la
-     izquierda, leyenda de colores en una fila a la derecha. Sin ningún
-     texto de interacción ("tocá...", "click en...") porque el PNG se ve
-     fuera de la app. ---- */
-  const footerY0 = HEADER_H + WHEEL_H;
+  /* ---- Pie editorial: fuente, universo, fecha de extracción, firma y
+     leyenda compacta. Sin textos de interacción en el PNG. ---- */
+  const footerY0 = contentOffset + HEADER_H + WHEEL_H;
+  const minimumMinutes = state.filters
+    .filter(f => f.col === state.minutesCol && ['>=','>'].includes(f.op) && String(f.val || '').trim())
+    .map(f => `${f.op} ${f.val} min`).join(' · ');
+  const sourceLine = ['Fuente: Wyscout', compSeason, `${groupRows().length} jugadores`, minimumMinutes ? `Mínimo ${minimumMinutes}` : ''].filter(Boolean).join(' · ');
   let footerMarkup = `
-    <text x="${MARGIN}" y="${footerY0 + 27}" text-anchor="start" fill="#8B8F9C" font-family="Inter, sans-serif" font-weight="600" font-size="12">${escapeXml(genDate)}</text>
-    <text x="${MARGIN}" y="${footerY0 + 47}" text-anchor="start" fill="#565B68" font-family="Inter, sans-serif" font-weight="400" font-size="11">Sector más ancho = métrica principal del perfil</text>
+    <text x="${MARGIN}" y="${footerY0 + 38}" text-anchor="start" fill="#929BAA" font-family="Inter, sans-serif" font-weight="500" font-size="13">${escapeXml(sourceLine)}</text>
+    <text x="${MARGIN}" y="${footerY0 + 63}" text-anchor="start" fill="#929BAA" font-family="Inter, sans-serif" font-weight="500" font-size="13">Fecha de extracción: ${escapeXml(extractionDate)}</text>
+    <text x="${MARGIN}" y="${footerY0 + 99}" text-anchor="start" fill="#717B8D" font-family="Inter, sans-serif" font-weight="600" font-size="12" letter-spacing=".6">RUEDA DE PERCENTILES · SCOUTING</text>
   `;
   const legendItems = [
-    { color: BUCKET.elite, label:'Elite · top 10%' },
-    { color: BUCKET.above, label:'Por encima del promedio · 65-89' },
-    { color: BUCKET.avg, label:'Promedio · 34-64' },
-    { color: BUCKET.below, label:'Por debajo del promedio · bottom 33%' },
+    { color: BUCKET.elite, label:'Top 10% · P90–P100' },
+    { color: BUCKET.above, label:'P65–P89' },
+    { color: BUCKET.avg, label:'P34–P64' },
+    { color: BUCKET.below, label:'P0–P33' },
   ];
-  const legendFont = "600 10.5px 'Inter', sans-serif";
-  const swatch = 8, swatchGap = 6, itemGap = 22;
+  const legendFont = "600 12px 'Inter', sans-serif";
+  const swatch = 9, swatchGap = 7, itemGap = 24;
   // Fila única no entra (el texto más largo hace que el bloque supere los
   // ~690px disponibles y pise el texto de la izquierda), así que va en
   // grilla 2x2 — más compacta y más legible, como en un informe real.
@@ -2016,21 +2062,21 @@ async function exportPNG(){
   );
   const legendBlockW = Math.max(...rowWidths);
   const legendStartX = (W - MARGIN) - legendBlockW;
-  const legendRowYs = [footerY0 + 30, footerY0 + 48];
+  const legendRowYs = [footerY0 + 38, footerY0 + 62];
   legendRows.forEach((row, ri) => {
     let x = legendStartX;
     const y = legendRowYs[ri];
     row.forEach(it => {
       footerMarkup += `<rect x="${x}" y="${y - swatch + 2}" width="${swatch}" height="${swatch}" rx="2" fill="${it.color}"/>`;
-      footerMarkup += `<text x="${x + swatch + swatchGap}" y="${y + 3}" text-anchor="start" font-family="Inter, sans-serif" font-weight="600" font-size="10.5" fill="#9AA3B5">${escapeXml(it.label)}</text>`;
+      footerMarkup += `<text x="${x + swatch + swatchGap}" y="${y + 3}" text-anchor="start" font-family="Inter, sans-serif" font-weight="600" font-size="12" fill="#929BAA">${escapeXml(it.label)}</text>`;
       x += swatch + swatchGap + textWidth(it.label, legendFont) + itemGap;
     });
   });
 
   const wrapper = `
     <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-      <rect x="0" y="0" width="${W}" height="${H}" fill="#0A0E17"/>
-      ${headerMarkup}
+      <rect x="0" y="0" width="${W}" height="${H}" fill="#0D101A"/>
+      <g transform="translate(0, ${contentOffset.toFixed(2)})">${headerMarkup}</g>
 
       ${wheelGroup}
 
@@ -2042,12 +2088,12 @@ async function exportPNG(){
   const url = URL.createObjectURL(svgBlob);
   const img = new Image();
   img.onload = () => {
-    const scale = 2;
+    const scale = 1;
     const canvas = document.createElement('canvas');
     canvas.width = W * scale;
     canvas.height = H * scale;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#0A0E17';
+    ctx.fillStyle = '#0D101A';
     ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0, W, H);
@@ -2065,7 +2111,7 @@ async function exportPNG(){
 /* ---- Guardar / cargar configuración (categorías, métricas, filtros, meta) ---- */
 function exportConfig(){
   const cfg = {
-    playerCol: state.playerCol, teamCol: state.teamCol, posCol: state.posCol, minutesCol: state.minutesCol, ageCol: state.ageCol, footCol: state.footCol,
+    playerCol: state.playerCol, teamCol: state.teamCol, posCol: state.posCol, minutesCol: state.minutesCol, ageCol: state.ageCol, heightCol:state.heightCol, footCol: state.footCol,
     filters: state.filters, categories: state.categories, meta: state.meta, presetUI:state.presetUI, profile:state.profile
   };
   const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
@@ -2082,7 +2128,7 @@ function importConfig(file){
       // validación mínima
       if(cfg && typeof cfg === 'object'){
         Object.assign(state, {
-          playerCol: cfg.playerCol, teamCol: cfg.teamCol, posCol: cfg.posCol, minutesCol: cfg.minutesCol, ageCol: cfg.ageCol || state.ageCol, footCol:cfg.footCol || state.footCol,
+          playerCol: cfg.playerCol, teamCol: cfg.teamCol, posCol: cfg.posCol, minutesCol: cfg.minutesCol, ageCol: cfg.ageCol || state.ageCol, heightCol:cfg.heightCol || state.heightCol, footCol:cfg.footCol || state.footCol,
           filters: cfg.filters || [], categories: cfg.categories || [], meta: cfg.meta || state.meta,
           presetUI: cfg.presetUI || state.presetUI, profile: cfg.profile || state.profile
         });
