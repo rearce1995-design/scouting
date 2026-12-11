@@ -15,7 +15,7 @@
 import {
   state, el, opt, sortedRowsForPicker, playerLabel, titleForRow, resolveCountryName,
   groupRows, numVal, computePercentile, fmtVal, renderWheelSVG, renderMain,
-  fetchFlagDataUri, svgStringToPngDataUrl, ordinal,
+  fetchFlagDataUri, svgStringToPngDataUrl, ordinal, radarHeader, minutesLabel,
 } from './app.js';
 import { countryToFifaCode, flagCdnUrl } from './flags.js';
 
@@ -40,7 +40,7 @@ async function buildWheelImage(row, suffix, accentColor){
   const WHEEL_SRC = 790;
   const WHEEL_DEST = 720; // tamaño final de la rueda dentro de la imagen — grande, para que el texto se lea bien
   const scale = WHEEL_DEST / WHEEL_SRC;
-  const PAD = 24, HEADER_H = 92;
+  const PAD = 24, HEADER_H = 125;
   const W = WHEEL_DEST + PAD * 2;
   const H = HEADER_H + WHEEL_DEST + PAD * 2;
   const tx = PAD + 45 * scale;
@@ -54,17 +54,12 @@ async function buildWheelImage(row, suffix, accentColor){
   const flag = await fetchFlagDataUri(fifaCode);
 
   const name = titleForRow(row);
-  const club = state.teamCol ? String(row[state.teamCol] || '').trim() : '';
-  const pos = state.presetUI.position || '';
-  const role = state.presetUI.role || '';
-  const clubRoleLine = [club, (pos && role ? `${pos} (${role})` : (pos || role))].filter(Boolean).join(' · ');
-
+  const info = radarHeader(row,false);
   const esc = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
-  let header = `<text x="${PAD}" y="32" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="26" fill="${accentColor}">${esc(name)}</text>`;
-  if(clubRoleLine){
-    header += `<text x="${PAD}" y="56" font-family="Inter, sans-serif" font-weight="700" font-size="14" fill="#D7DCE6">${esc(clubRoleLine)}</text>`;
-  }
+  const lines = [name,info.clubRoleLine,info.percentileLine,
+    [info.playerFacts,info.minutesText,info.minutesBadge,info.minutesRank].filter(Boolean).join(' · ')];
+  let header = lines.map((label,i) => `<text x="${W/2}" y="${[32,55,75,97][i]}" text-anchor="middle" font-family="${i===0?'Barlow Condensed':'IBM Plex Sans'}, sans-serif" font-weight="${i<2?700:400}" font-size="${[28,16,13,14][i]}" fill="${i===0?accentColor:'#D7DCE6'}">${esc(label)}</text>`).join('');
   if(flag){
     const fh = 30, fw = fh * flag.aspect;
     header += `<image href="${flag.dataUri}" x="${W - PAD - fw}" y="18" width="${fw}" height="${fh}" rx="3"/>`;
@@ -512,13 +507,15 @@ export function renderCompareView(){
 function buildCompareCard(row, suffix, accentColor){
   const card = el('div', {class:'wheel-wrap-card', style:'padding-top:10px;'});
   const headerRow = el('div', {style:'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:2px 4px 6px;'});
-  const club = state.teamCol ? String(row[state.teamCol] || '').trim() : '';
-  const pos = state.presetUI.position || '';
-  const role = state.presetUI.role || '';
-  const clubRoleLine = [club, (pos && role ? `${pos} (${role})` : (pos || role))].filter(Boolean).join(' · ');
-  const titleBlock = el('div', {style:'min-width:0;'}, [
-    el('h2', {text: titleForRow(row), style:`margin:0;font-family:var(--font-display);font-size:19px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${accentColor};`}),
-    clubRoleLine ? el('div', {text: clubRoleLine, style:'color:var(--ink);font-size:12px;margin-top:5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'}) : null,
+  const info=radarHeader(row,false);
+  const titleBlock = el('div', {style:'flex:1;min-width:0;text-align:center;padding-inline:44px;'}, [
+    el('h2', {text:titleForRow(row),style:`margin:0;font:700 26px var(--font-display);color:${accentColor};`}),
+    el('div',{text:info.clubRoleLine,style:'font-weight:700;font-size:13px;'}),
+    el('div',{text:info.percentileLine,style:'font-size:11px;color:var(--ink-faint);'}),
+    el('div',{style:'font-size:12px;margin-top:5px;'},[
+      el('span',{text:info.playerFacts+(info.playerFacts && info.minutesText ? ' · ' : '')}),
+      info.minutesText ? minutesLabel(info) : null
+    ])
   ]);
   const countryName = resolveCountryName(row);
   const fifaCode = countryToFifaCode(countryName);
@@ -528,7 +525,8 @@ function buildCompareCard(row, suffix, accentColor){
         onerror:(e)=>{ e.target.replaceWith(el('div', {text: countryName || '', style:'font-size:11px;color:var(--ink-faint);'})); } })
     : (countryName ? el('div', {text: countryName, style:'font-size:11px;color:var(--ink-faint);margin-top:3px;flex-shrink:0;'}) : el('div', {}));
   headerRow.appendChild(titleBlock);
-  headerRow.appendChild(flagBlock);
+  headerRow.style.position='relative';
+  headerRow.appendChild(el('div',{style:'position:absolute;right:4px;top:2px;max-width:42px;overflow:hidden;'},[flagBlock]));
   card.appendChild(headerRow);
   card.appendChild(el('div', {style:`height:1px;background:linear-gradient(90deg, ${accentColor}, transparent);margin:0 4px 5px;`}));
 

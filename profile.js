@@ -17,7 +17,7 @@
    ========================================================================= */
 
 import {
-  state, el, groupRows, numVal, computePercentile, fmtVal, playerLabel,
+  state, el, groupRows, minutesSummary, minutesLabel, numVal, computePercentile, fmtVal, playerLabel,
   renderMain, bucketColor, applyPreset, comparisonContextLabel, isShortlisted,
   getShortlistItem, upsertShortlist, updateShortlistItem, removeShortlistItem, selectPlayerForWheel,
 } from './app.js';
@@ -303,7 +303,7 @@ function computeProfileRanking(){
         name: state.playerCol ? String(r[state.playerCol] ?? '') : '?',
         team: state.teamCol ? String(r[state.teamCol] ?? '') : '',
         age: state.ageCol ? numVal(r, state.ageCol) : null,
-        minutes: sample.minutes,
+        minutes: sample.minutes, minuteInfo:minutesSummary(r,group),
         foot: state.footCol ? String(r[state.footCol] ?? '') : '',
         nationality: state.passportCol ? String(r[state.passportCol] ?? '') : '',
         score, breakdown, dataQuality, sample, priority,
@@ -452,10 +452,10 @@ export function renderProfileView(){
     const w = getWeight(cat.name);
     const valSpan = el('span', {text: w + '%', style:'color:var(--gold);font-family:var(--font-mono);font-weight:700;font-size:12px;'});
     const labelRow = el('div', {style:'display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;'}, [
-      el('span', {text: cat.name, style:'font-size:12px;color:var(--ink-dim);font-weight:600;'}),
+      el('span', {text:cat.name,style:`border-left:3px solid ${cat.color};padding-left:6px;font-size:12px;font-weight:600;`}),
       valSpan,
     ]);
-    const slider = el('input', {type:'range', min:'0', max:'100', value:String(w), style:'width:100%;accent-color:#B6935C;cursor:pointer;'});
+    const slider = el('input', {type:'range', min:'0', max:'100', value:String(w), style:`width:100%;accent-color:${cat.color};cursor:pointer;`});
     slider.addEventListener('input', (e) => {
       // tope duro: no se puede pisar por encima de lo que dejan libre las
       // demás categorías — se calcula en vivo, así que da igual el orden
@@ -618,11 +618,12 @@ export function renderProfileView(){
           const bits = [];
           if(state.profileColumns.club && r.team) bits.push(r.team);
           if(state.profileColumns.age && r.age !== null) bits.push(`${Math.round(r.age)} años`);
-          if(state.profileColumns.minutes && r.minutes !== null) bits.push(`${Math.round(r.minutes)} min`);
+
           if(state.profileColumns.foot && r.foot) bits.push(r.foot);
           if(state.profileColumns.nationality && r.nationality) bits.push(r.nationality);
           return bits.length ? el('div', {text:bits.join(' · '), style:'font-size:9.5px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;'}) : null;
         })(),
+        state.profileColumns.minutes && r.minutes !== null ? minutesLabel(r.minuteInfo) : null,
       ]),
       el('span', {text: `${fLabel.emoji} ${scoreRounded}%`, style:`font-family:var(--font-mono);font-weight:700;font-size:12px;color:${bucketColor(scoreRounded)};text-align:right;white-space:nowrap;`}),
       el('span', {text: `${r.dataQuality.label.emoji} ${r.dataQuality.label.text} · ${r.sample.minutes === null ? '—' : Math.round(r.sample.minutes)+' min'} ${r.sample.text} ⓘ`, title:SAMPLE_TOOLTIP, style:'font-size:10px;color:var(--ink-dim);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'}),

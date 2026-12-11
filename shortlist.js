@@ -2,7 +2,7 @@
    decisión de scouting. Vive en localStorage para no requerir backend. */
 import {
   state, el, loadShortlist, updateShortlistItem, removeShortlistItem,
-  selectPlayerForWheel, renderMain, currentShortlistInfo, renameCurrentShortlist,
+  minutesSummary, minutesLabel, comparisonContextLabel, selectPlayerForWheel, renderMain, currentShortlistInfo, renameCurrentShortlist,
 } from './app.js';
 
 const STATES = ['Pendiente', 'Descartado', 'Prioridad baja', 'Prioridad media', 'Prioridad alta', 'Prioridad máxima'];
@@ -43,6 +43,19 @@ function findRow(item){
     return `${name}|${team}|${age}`.toLowerCase() === item.key;
   });
 }
+function savedMinutes(item){
+  if(item.minuteInfo) return item.minuteInfo;
+  const player=findRow(item);
+  if(player) return minutesSummary(player);
+  return {minutesText:item.minutes == null ? '' : Math.round(item.minutes).toLocaleString('es-AR')+' min'};
+}
+
+function shortlistMinutes(item){
+  const label=minutesLabel(savedMinutes(item));
+  label.title=item.minuteContext || comparisonContextLabel();
+  return label;
+}
+
 function openPlayer(item){
   const source = findRow(item);
   if(source) selectPlayerForWheel(source);
@@ -81,7 +94,7 @@ function renderKanbanBoard(){
       card.appendChild(el('div', {text:item.team || '—', style:'font-size:10px;color:var(--ink-faint);margin-top:3px;'}));
       card.appendChild(el('div', {style:'display:flex;justify-content:space-between;gap:7px;margin:9px 0 8px;font-family:var(--font-mono);'}, [
         el('span', {text:item.fit === null || item.fit === undefined ? 'Fit —' : `Fit ${Math.round(item.fit)}%`, style:'font-size:11px;color:var(--gold);font-weight:700;'}),
-        el('span', {text:item.minutes === null || item.minutes === undefined ? '— min' : `${Math.round(item.minutes)} min`, style:'font-size:10px;color:var(--ink-dim);'}),
+        shortlistMinutes(item),
       ]));
       const hasMatchesWatched = item.matchesWatched !== null && item.matchesWatched !== undefined && item.matchesWatched !== '';
       if(hasMatchesWatched || item.rivals) card.appendChild(el('div', {text:`Observación: ${hasMatchesWatched ? item.matchesWatched + ' partidos' : '—'}${item.rivals ? ' · ' + item.rivals : ''}`, style:'font-size:10px;color:var(--ink-dim);line-height:1.4;margin:-2px 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'}));
@@ -124,6 +137,9 @@ function exportShortlistToExcel(){
       Pie: item.foot || '',
       'Añadido el': fmtDate(item.addedAt),
       'Última actualización': fmtDate(item.updatedAt),
+      'Percentil de minutos': savedMinutes(item).minutesBadge || '',
+      'Puesto por minutos': savedMinutes(item).minutesRank || '',
+      'Grupo de minutos': item.minuteContext || comparisonContextLabel(),
       'Checklist de video': Object.entries(item.videoChecks || {}).map(([label, value]) => `${label}: ${value}`).join(' · '),
     }));
   const sheet = window.XLSX.utils.json_to_sheet(rows);
@@ -168,11 +184,11 @@ export function renderShortlistView(){
     table.innerHTML = '';
     const filtered = rankedByFit(loadShortlist())
       .filter(({item}) => !statusFilter.value || item.status === statusFilter.value);
-    const head = el('div', {style:'display:grid;grid-template-columns:48px minmax(180px,1.25fr) minmax(105px,.75fr) minmax(125px,.95fr) 65px 88px 80px minmax(150px,1fr) 135px 85px 34px;gap:9px;padding:0 8px 8px;min-width:1320px;border-bottom:1px solid var(--border);'},
+    const head = el('div', {style:'display:grid;grid-template-columns:48px minmax(180px,1.25fr) minmax(105px,.75fr) minmax(125px,.95fr) 65px 155px 80px minmax(150px,1fr) 135px 85px 34px;gap:9px;padding:0 8px 8px;min-width:1320px;border-bottom:1px solid var(--border);'},
       ['PUESTO','JUGADOR','CLUB','PERFIL','FIT','MINUTOS','PARTIDOS','RIVALES','ESTADO','NOTA','FECHA',''].map(t => el('span', {text:t, style:'font-size:9px;color:var(--ink-faint);letter-spacing:.4px;'})));
     table.appendChild(head);
     filtered.forEach(({item, fitRank}) => {
-      const row = el('div', {style:'display:grid;grid-template-columns:48px minmax(180px,1.25fr) minmax(105px,.75fr) minmax(125px,.95fr) 65px 88px 80px minmax(150px,1fr) 135px 85px 34px;gap:9px;align-items:center;padding:8px;min-width:1320px;border-bottom:1px solid #1c2334;'});
+      const row = el('div', {style:'display:grid;grid-template-columns:48px minmax(180px,1.25fr) minmax(105px,.75fr) minmax(125px,.95fr) 65px 155px 80px minmax(150px,1fr) 135px 85px 34px;gap:9px;align-items:center;padding:8px;min-width:1320px;border-bottom:1px solid #1c2334;'});
       const player = el('button', {class:'btn', text:item.name || 'Jugador', style:'text-align:left;padding:4px 0;border:0;background:transparent;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', onclick:()=>openPlayer(item)});
       const status = el('select', {style:`padding:6px 8px;border-color:${stateColor(item.status)};color:${stateColor(item.status)};font-size:11px;`});
       STATES.forEach(s => status.appendChild(el('option', {value:s, text:s, selected:item.status===s})));
@@ -191,7 +207,7 @@ export function renderShortlistView(){
       row.appendChild(el('span', {text:item.team || '—', style:'font-size:11px;color:var(--ink-dim);'}));
       row.appendChild(el('span', {text:item.profile || '—', style:'font-size:11px;color:var(--ink-dim);'}));
       row.appendChild(el('span', {text:item.fit === null || item.fit === undefined ? '—' : `${Math.round(item.fit)}%`, style:'font-family:var(--font-mono);font-size:11px;color:var(--gold);font-weight:700;'}));
-      row.appendChild(el('span', {text:item.minutes === null || item.minutes === undefined ? '—' : `${Math.round(item.minutes)} min`, style:'font-family:var(--font-mono);font-size:11px;color:var(--ink-dim);'}));
+      row.appendChild(shortlistMinutes(item));
       row.appendChild(matches);
       row.appendChild(rivals);
       row.appendChild(status);

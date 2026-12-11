@@ -12,7 +12,7 @@ import { renderShortlistView } from './shortlist.js';
 
 // Los matices de rendimiento pertenecen exclusivamente a BUCKET.
 const CATEGORY_SWATCHES = [
-  ['Violeta', '#AD84DF'], ['Plata', '#BDC1C8'], ['Orquídea', '#DA86CE'],
+  ['Violeta', '#A78BFA'], ['Plata', '#D4D7DD'], ['Orquídea', '#D77AC8'],
   ['Marfil', '#E7E3DA'], ['Ciruela', '#986D96'], ['Grafito', '#85838B'],
   ['Lavanda', '#CDC1EA'], ['Topo', '#AA9C95']
 ];
@@ -22,7 +22,7 @@ const LEGACY_CATEGORY_COLORS = ['#6089D8','#4B9973','#C9A052','#C15C5C','#8A72C2
 function restoreCategoryColors(items){
   return items.map((cat,i) => {
     const color = String(cat.color || '').toUpperCase();
-    const current = PALETTE.indexOf(color);
+    const current = PALETTE.indexOf(({'#AD84DF':'#A78BFA','#BDC1C8':'#D4D7DD','#DA86CE':'#D77AC8'})[color] || color);
     const legacy = LEGACY_CATEGORY_COLORS.indexOf(color);
     const fallback = Number.isInteger(cat.colorIdx) && cat.colorIdx >= 0 ? cat.colorIdx : i;
     const index = current >= 0 ? current : legacy >= 0 ? legacy : fallback % PALETTE.length;
@@ -361,9 +361,12 @@ function selectedPlayerIsInGroup(){
   return !state.selectedRow || groupRows().includes(state.selectedRow);
 }
 
-function comparisonContextLabel(){
-  const count = groupRows().length;
-  const parts = [count === 1 ? '1 jugador' : `${count} jugadores`];
+function comparisonContextLabel(group = groupRows()){
+  const count = group.length;
+  const allCentral = count > 0 && state.posCol && group.every(row =>
+    String(row[state.posCol] || '').split(/[,;/]/).some(pos => /^(CB|RCB|LCB)$/i.test(pos.trim())));
+  const noun = allCentral ? (count===1 ? 'central' : 'centrales') : (count===1 ? 'jugador' : 'jugadores');
+  const parts = [`${count} ${noun}`];
   const competition = [state.meta.competition, state.meta.season].filter(Boolean).join(' ');
   if(competition) parts.push(competition);
   const signs = {'>=':'≥', '<=':'≤', '!=':'≠'};
@@ -498,6 +501,7 @@ function upsertShortlist(row, snapshot={}){
   const existing = idx >= 0 ? items[idx] : {};
   const next = {
     ...existing, ...snapshot, key,
+    minuteInfo: minutesSummary(row), minuteContext: comparisonContextLabel(),
     name: state.playerCol ? String(row[state.playerCol] ?? '') : 'Jugador',
     team: state.teamCol ? String(row[state.teamCol] ?? '') : '',
     age: state.ageCol ? numVal(row, state.ageCol) : null,
@@ -1513,10 +1517,37 @@ function radarMetric(m, value){
   return { label, valueText: value !== null && percent ? formatted + ' %' : formatted };
 }
 
-function radarHeader(){
-  const {club, groupLabel} = state.meta;
+export function minutesSummary(player, group=groupRows()){
+  const minutes = state.minutesCol ? numVal(player,state.minutesCol) : null;
+  const minutesText = minutes === null ? '' : Math.round(minutes).toLocaleString('es-AR')+' min';
+  const stats = computePercentile(group,state.minutesCol,minutes,false);
+  const ranked = minutes !== null && stats.n && group.includes(player);
+  const minutesBadge = ranked ? ordinal(stats.pct) : '';
+  // Los empates en minutos comparten puesto; el denominador omite filas sin dato.
+  const rank = ranked ? 1+group.filter(row => {
+    const value = numVal(row,state.minutesCol);
+    return value !== null && value > minutes;
+  }).length : 0;
+  const minutesRank = ranked ? `(${rank}.º/${stats.n})` : '';
+  return {minutesText, minutesBadge, minutesRank};
+}
+
+export function minutesLabel({minutesText,minutesBadge,minutesRank}){
+  return el('span', {style:'display:inline-flex;align-items:baseline;gap:4px;flex-wrap:wrap;',
+    title:minutesBadge ? 'Percentil y puesto por minutos jugados en el grupo de comparación' : ''}, [
+    el('strong',{text:minutesText || '—'}),
+    minutesBadge ? el('span',{text:minutesBadge,style:'padding:0 4px;border:1px solid #707885;border-radius:4px;background:#101724;color:white;font-weight:700;'}) : null,
+    minutesRank ? el('span',{text:minutesRank,style:'font-size:.9em;color:#AFB9C9;'}) : null,
+  ]);
+}
+
+export function radarHeader(player=state.selectedRow, individual=true){
+  const group=groupRows();
+  const {groupLabel} = state.meta;
+  const club = individual ? state.meta.club : player[state.teamCol];
+  const age = individual ? state.meta.age : player[state.ageCol];
   const {position, role} = state.presetUI;
-  const height = state.heightCol ? String(state.selectedRow[state.heightCol] ?? '').trim() : '';
+  const height = state.heightCol ? String(player[state.heightCol] ?? '').trim() : '';
   const heightMatch = height.match(/^(\d+(?:[.,]\d+)?)\s*(cm|m)?$/i);
   let heightText = height;
   if(heightMatch){
@@ -1526,19 +1557,18 @@ function radarHeader(){
       minimumFractionDigits:2, maximumFractionDigits:2
     }) + ' m';
   }
-  const minutes = state.minutesCol ? numVal(state.selectedRow, state.minutesCol) : null;
   const playerFacts = [
-    state.meta.age ? `Edad: ${state.meta.age} años` : '',
+    age ? `Edad: ${age} años` : '',
     heightText ? `Altura: ${heightText}` : '',
-    minutes !== null ? `Minutos jugados: ${Math.round(minutes).toLocaleString('es-AR')}` : '',
+
   ].filter(Boolean).join(' · ');
   const repeatsPosition = position && role && (role.toLowerCase()+' ').startsWith(position.toLowerCase()+' ');
   const positionRole = position && role && !repeatsPosition ? `${position} (${role})` : role || position;
   const customGroup = groupLabel && groupLabel !== 'vs. jugadores del grupo' ? groupLabel : '';
   return {
     clubRoleLine: [club, positionRole].filter(Boolean).join(' · '),
-    percentileLine: [customGroup, comparisonContextLabel()].filter(Boolean).join(' · '),
-    playerFacts,
+    percentileLine: [customGroup, comparisonContextLabel(group)].filter(Boolean).join(' · '),
+    playerFacts, ...minutesSummary(player,group),
   };
 }
 
@@ -1608,13 +1638,17 @@ function statLabelBoxes(flat, player, ctx, typeScale){
   return boxes.map(box => ({...box,scale}));
 }
 
-function drawStatLabel(parent, box){
+function drawStatLabel(parent, box, origin){
   const {x,y,hw,hh,scale,lines,lateral,side,point,mid,valueText} = box;
   const anchor = lateral ? (side>0 ? 'start' : 'end') : 'middle';
   const nearX = lateral ? x-side*hw*scale : x;
   const nearY = lateral ? y : y-Math.sign(y-CY)*hh*scale;
-  parent.appendChild(svgEl('line',{x1:point.x,y1:point.y,x2:nearX,y2:nearY,
-    stroke:'#8290A3','stroke-width':1,opacity:.72}));
+  // El primer tramo sigue el eje del sector. El segundo llega al texto horizontal.
+  const start = origin || point;
+  parent.appendChild(svgEl('path',{class:'stat-leader','pointer-events':'none',
+    d:`M ${start.x} ${start.y} L ${point.x} ${point.y} L ${nearX} ${nearY}`,
+    fill:'none',stroke:'#A1ABB9','stroke-width':1,'stroke-linejoin':'round',opacity:.74
+  }));
   const group = svgEl('g',{transform:`translate(${x} ${y}) scale(${scale})`});
   [...lines,valueText].forEach((text,i) => {
     const isValue = i===lines.length;
@@ -1640,6 +1674,7 @@ function percentileBadge(layer, mid, radius, pct, span){
     'font-family':RADAR_BODY,'font-size':size,'font-weight':700,fill:'#FFFFFF'});
   mark.textContent=label;
   layer.appendChild(mark);
+  return point;
 }
 
 function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
@@ -1654,6 +1689,7 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
 
   // sectores de métricas
   const labelContext = document.createElement('canvas').getContext('2d');
+  const categoryLabels = svgEl('g', {'pointer-events':'none'});
   const badges = svgEl('g', {class:'percentile-badges', 'pointer-events':'none'});
   const labelBoxes = statLabelBoxes(flat, player, labelContext, typeScale);
   const extent = (axis, half) => Math.max(R_RING_OUT+2,
@@ -1692,8 +1728,8 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
     wedgeGroup.appendChild(svgEl('path', { class:'wedge-track', d: sectorPath(R_HOLE, R_MAX, angles.a1, angles.a2), fill:'#141A28' }));
     wedgeGroup.appendChild(svgEl('path', { class:'wedge-fill', d: sectorPath(R_HOLE, outerR, angles.a1, angles.a2), fill:color, opacity:0.88 }));
 
-    drawStatLabel(wedgeGroup, labelBoxes[index]);
-    percentileBadge(badges, labelBoxes[index].mid, outerR, pct, angles.a2-angles.a1);
+    const origin = percentileBadge(badges, labelBoxes[index].mid, outerR, pct, angles.a2-angles.a1);
+    drawStatLabel(wedgeGroup, labelBoxes[index], origin);
     svg.appendChild(wedgeGroup);
   });
 
@@ -1705,8 +1741,6 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
     fill:'#EDF1F8', 'font-size':10, 'font-weight':700,
     stroke:'#151C2C', 'stroke-width':3, 'stroke-linejoin':'round', 'paint-order':'stroke fill'
   });
-  svg.appendChild(reference);
-  svg.appendChild(badges);
 
   catSpans.forEach(({cat, a1, a2}, idx) => {
     const color = cat.color || PALETTE[idx % PALETTE.length];
@@ -1714,15 +1748,20 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
     svg.appendChild(svgEl('path', {d, fill:'#111726'}));
     svg.appendChild(svgEl('path', {d, fill:color, opacity:.22}));
     svg.appendChild(svgEl('path', {d:sectorPath(R_RING_OUT-2.2, R_RING_OUT, a1, a2), fill:color}));
-    appendArcLabel(svg, defs, cat.name.toUpperCase(), R_CATLABEL, a1, a2, {
+    appendArcLabel(categoryLabels, defs, cat.name.toUpperCase(), R_CATLABEL, a1, a2, {
       fill:'#FFFFFF', 'font-size':11.5, 'font-weight':700
     });
   });
 
+  svg.appendChild(reference);
+  svg.appendChild(badges);
+  svg.appendChild(categoryLabels);
+
   // Círculo central: sólo el escudo cargado por el usuario. Si no hay uno,
   // permanece deliberadamente limpio.
   svg.appendChild(svgEl('circle', { cx:CX, cy:CY, r:R_HOLE, fill:'#171D2B', stroke:'#CDA653', 'stroke-width':1.5 }));
-  const crest = state.meta.crestDataUri;
+  const sameClub = state.teamCol && player[state.teamCol] && player[state.teamCol] === state.selectedRow?.[state.teamCol];
+  const crest = (!playerRow || sameClub) && state.meta.crestDataUri;
   if(crest){
     const size = Math.round((R_HOLE * 2) * .66);
     svg.appendChild(svgEl('image', { href:crest, x:CX-size/2, y:CY-size/2, width:size, height:size, preserveAspectRatio:'xMidYMid meet', opacity:'0.88' }));
@@ -1745,6 +1784,9 @@ function legendItem(color, label){
 
 function renderMain(){
   const main = document.getElementById('main');
+  main.style.setProperty('--font-display', RADAR_NAME);
+  main.style.setProperty('--font-body', RADAR_BODY);
+  main.style.fontFamily = RADAR_BODY;
   const _scrollTop = main.scrollTop; // se restaura al final para que abrir/cerrar un informe no te tire arriba de la página
   // fragment rendering
   const frag = document.createDocumentFragment();
@@ -1813,12 +1855,15 @@ function renderMain(){
   // club · posición (rol) debajo, y la competencia/temporada como tercera
   // línea secundaria más chica.
   const headerRow = el('div', {style:'display:grid;grid-template-columns:minmax(0,1fr);padding:2px 4px 12px;'});
-  const {clubRoleLine, percentileLine, playerFacts} = radarHeader();
+  const {clubRoleLine, percentileLine, playerFacts, minutesText, minutesBadge, minutesRank} = radarHeader();
   const titleBlock = el('div', {style:'grid-area:1/1;min-width:0;text-align:center;margin-inline:17%;overflow-wrap:anywhere;'}, [
     el('h2', {text: formatPlayerTitle(), style:'margin:0;text-align:center;font-family:var(--font-display);font-size:32px;font-weight:700;line-height:1.08;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold);letter-spacing:0;'}),
     clubRoleLine ? el('div', {text: clubRoleLine, style:'color:var(--ink);font-size:16px;margin-top:6px;font-weight:700;letter-spacing:.1px;'}) : null,
     percentileLine ? el('div', {text: percentileLine, style:'color:var(--ink-faint);font-size:12px;margin-top:3px;font-weight:500;'}) : null,
-    playerFacts ? el('div', {text:playerFacts, style:'color:var(--ink-dim);font-size:12px;margin-top:7px;font-family:var(--font-mono);'}):null,
+    (playerFacts || minutesText) ? el('div', {style:'color:var(--ink-dim);font-size:12px;margin-top:7px;'}, [
+      el('span',{text:playerFacts+(playerFacts && minutesText ? ' · ' : '')}),
+      minutesText ? minutesLabel({minutesText, minutesBadge, minutesRank}) : null,
+    ]) : null,
   ]);
   const countryName = resolveCountryName();
   const fifaCode = countryToFifaCode(countryName);
@@ -2104,7 +2149,7 @@ async function exportPNG(format = state.exportFormat || '4:5'){
   const wheelOuter = serializer.serializeToString(svgClone);
 
   const titleText = formatPlayerTitle();
-  const {clubRoleLine, percentileLine, playerFacts} = radarHeader();
+  const {clubRoleLine, percentileLine, playerFacts, minutesText, minutesBadge, minutesRank} = radarHeader();
   const extractionDate = (state.meta.extractionDate || '').trim();
 
   // Bandera: la traemos como data URI en base64 ANTES de armar el SVG.
@@ -2179,12 +2224,35 @@ async function exportPNG(format = state.exportFormat || '4:5'){
   const headerLines = [
     [clubRoleLine,story ? 37 : square ? 24 : 30,700,'#E0E4EC'],
     [percentileLine,story ? 28 : square ? 18 : 22,400,'#A6B0C1'],
-    [playerFacts,story ? 28 : square ? 19 : 22,400,'#C0CAD8']
+
   ];
   for(const [label,size,weight,color] of headerLines){
     if(!label) continue;
     y += size + (story ? 12 : square ? 3 : 5);
     headerMarkup += text(label,W/2,y,RADAR_BODY,weight,size,headerWidth,color,'middle');
+  }
+  if(playerFacts || minutesText){
+    const size = story ? 28 : square ? 19 : 22;
+    const prefix = playerFacts+(playerFacts && minutesText ? ' · ' : '');
+    const pieces = [[prefix,400,size],[minutesText,700,size],[minutesBadge,700,size*.88],[minutesRank,400,size*.9]];
+    const widths = pieces.map(([label,weight,fs]) => textWidth(label,`${weight} ${fs}px ${RADAR_BODY}`));
+    const pad = minutesBadge ? size*.25 : 0;
+    const width = widths.reduce((sum,w)=>sum+w,0)+pad*4;
+    y += size + (story ? 12 : square ? 3 : 5);
+    const scale = Math.min(1,headerWidth/Math.max(1,width));
+    headerMarkup += `<g transform="translate(${W/2} ${y}) scale(${scale})">`;
+    let x = -width/2;
+    pieces.forEach(([label,weight,fs],i)=>{
+      if(!label) return;
+      if(i===2){
+        x+=pad;
+        headerMarkup += `<rect x="${x}" y="${-fs*.95}" width="${widths[i]+2*pad}" height="${fs*1.23}" rx="4" fill="#101724" stroke="#707885"/>`;
+        x+=pad;
+      }
+      headerMarkup += text(label,x,0,RADAR_BODY,weight,fs,widths[i]+1,['#C0CAD8','#E0E4EC','#FFFFFF','#AFB9C9'][i]);
+      x+=widths[i]+(i===2 ? 2*pad : 0);
+    });
+    headerMarkup+='</g>';
   }
   const keySize = story ? 26 : square ? 17 : 20;
   y += keySize + (story ? 30 : 8);
