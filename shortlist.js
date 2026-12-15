@@ -1,11 +1,14 @@
+import { el } from './modules/dom.js';
+import { comparisonContextLabel } from './modules/filters.js';
+import { minutesLabel } from './modules/header.js';
+import { selectPlayerForWheel } from './modules/players.js';
+import { SHORTLIST_STATES as STATES, currentShortlistInfo, loadShortlist, removeShortlistItem, renameCurrentShortlist, updateShortlistItem } from './modules/shortlist-store.js';
+import { state } from './modules/state.js';
+import { minutesSummary } from './modules/statistics.js';
+import { renderMain } from './modules/views.js';
+
 /* Seguimiento persistente: el puente entre el ranking estadístico y la
    decisión de scouting. Vive en localStorage para no requerir backend. */
-import {
-  state, el, loadShortlist, updateShortlistItem, removeShortlistItem,
-  minutesSummary, minutesLabel, comparisonContextLabel, selectPlayerForWheel, renderMain, currentShortlistInfo, renameCurrentShortlist,
-} from './app.js';
-
-const STATES = ['Pendiente', 'Descartado', 'Prioridad baja', 'Prioridad media', 'Prioridad alta', 'Prioridad máxima'];
 
 function fmtDate(iso){
   if(!iso) return '—';

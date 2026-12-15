@@ -1,3 +1,17 @@
+import { applyPreset } from './modules/categories.js';
+import { bucketColor } from './modules/colors.js';
+import { customPresetName, shortlistPresetLabel } from './modules/configuration.js';
+import { el } from './modules/dom.js';
+import { comparisonContextLabel, groupRows } from './modules/filters.js';
+import { minutesLabel } from './modules/header.js';
+import { numVal } from './modules/numbers.js';
+import { selectPlayerForWheel } from './modules/players.js';
+import { getShortlistItem, isShortlisted, removeShortlistItem, updateShortlistItem, upsertShortlist } from './modules/shortlist-store.js';
+import { state } from './modules/state.js';
+import { computePercentile, createPercentileLookup, minutesSummary } from './modules/statistics.js';
+import { refreshAll, renderMain } from './modules/views.js';
+import { PRESETS } from './presets.js';
+
 /* =========================================================================
    profile.js — pestaña "Perfil objetivo": el usuario pondera cuánto le
    importa cada categoría (Salida de balón, Progresión, Duelos defensivos,
@@ -12,16 +26,7 @@
    pesos restantes — no lo penalizamos por un dato faltante, pero queda
    marcado como "sin datos" en el desglose para que no pase desapercibido.
 
-   Aislado en su propio módulo por el mismo motivo que compare.js: que
-   app.js no sea un archivo gigante que termine siendo difícil de tocar.
    ========================================================================= */
-
-import {
-  state, el, groupRows, minutesSummary, minutesLabel, numVal, computePercentile, fmtVal, playerLabel,
-  renderMain, bucketColor, applyPreset, comparisonContextLabel, isShortlisted,
-  getShortlistItem, upsertShortlist, updateShortlistItem, removeShortlistItem, selectPlayerForWheel,
-} from './app.js';
-import { PRESETS } from './presets.js';
 
 /* ---- Escala de etiquetas del Fit (100% objetivo, deriva directo del
    score ya calculado — no hay nada nuevo que inventar acá). ---- */
@@ -192,13 +197,13 @@ function ensureDefaultWeights(categories){
    categoría. También devuelve cuántas métricas de esa categoría tenían
    dato disponible (nOk) sobre el total (nTotal), para el factor de
    cobertura de la Confianza. */
-function computeCategoryStats(row, cat, group){
+function computeCategoryStats(row, cat, lookup){
   const metrics = cat.metrics.filter(m => m.col);
   let sum = 0, nOk = 0;
   metrics.forEach(m => {
     const val = numVal(row, m.col);
     if(val === null) return;
-    const { pct } = computePercentile(group, m.col, val, m.invert);
+    const pct = lookup(m.col, val, m.invert);
     if(pct === null) return;
     sum += pct; nOk++;
   });
@@ -209,11 +214,11 @@ function computeCategoryStats(row, cat, group){
    de categoría. Categorías sin datos para ese jugador se excluyen del
    promedio (no se cuentan como 0) y los pesos restantes se renormalizan
    solos (división por weightTotal, no por la suma original de pesos). */
-function computeFitScore(row, categories, group){
+function computeFitScore(row, categories, lookup){
   let weightedSum = 0, weightTotal = 0;
   const breakdown = [];
   categories.forEach(cat => {
-    const { avgPct, nOk, nTotal } = computeCategoryStats(row, cat, group);
+    const { avgPct, nOk, nTotal } = computeCategoryStats(row, cat, lookup);
     const w = getWeight(cat.name);
     breakdown.push({ name: cat.name, avgPct, weight: w, nOk, nTotal });
     if(avgPct !== null && w > 0){
@@ -284,16 +289,18 @@ function applySavedProfile(entry){
   state.filters = cfg.filters || [];
   state.presetUI = cfg.presetUI || state.presetUI;
   state.profileExpanded = null;
-  renderMain();
+  state.activeRanking = null;
+  refreshAll();
 }
 
 function computeProfileRanking(){
   const categories = profileCategories();
   ensureDefaultWeights(categories);
   const group = groupRows();
+  const lookup = createPercentileLookup(group);
   const rows = group
     .map(r => {
-      const { score, breakdown } = computeFitScore(r, categories, group);
+      const { score, breakdown } = computeFitScore(r, categories, lookup);
       const hasContextFilter = state.filters && state.filters.length > 0;
       const dataQuality = score !== null ? computeDataQuality(breakdown, group.length, hasContextFilter) : null;
       const sample = computePlayerSample(r);
@@ -319,7 +326,8 @@ export function getPlayerInsight(row){
   if(!categories.length) return null;
   ensureDefaultWeights(categories);
   const group = groupRows();
-  const { score, breakdown } = computeFitScore(row, categories, group);
+  const { score, breakdown } = computeFitScore(row, categories,
+    (col,value,invert)=>computePercentile(group,col,value,invert).pct);
   if(score === null) return null;
   const dataQuality = computeDataQuality(breakdown, group.length, state.filters.length > 0);
   const sample = computePlayerSample(row);
@@ -328,7 +336,7 @@ export function getPlayerInsight(row){
 
 function shortlistSnapshot(r){
   return {
-    profile: [state.presetUI.position, state.presetUI.role].filter(Boolean).join(' · ') || 'Perfil personalizado',
+    profile: shortlistPresetLabel() || 'Perfil personalizado',
     fit: r.score, priority:r.priority ? r.priority.text : '', dataQuality:r.dataQuality ? r.dataQuality.label.text : '',
     sample:r.sample ? r.sample.text : '',
   };
@@ -416,7 +424,7 @@ export function renderProfileView(){
   }
 
   const saveRow = el('div', {style:'display:flex;gap:8px;'});
-  const nameInput = el('input', {type:'text', placeholder:'Nombre del perfil (ej: Central — Presión alta)', style:'flex:1;'});
+  const nameInput = el('input', {type:'text', value:customPresetName(), placeholder:'Nombre del perfil (ej: Central — Presión alta)', style:'flex:1;'});
   nameInput.addEventListener('keydown', (e) => { if(e.key === 'Enter') saveBtn.click(); });
   const saveBtn = el('button', {class:'btn btn-gold', text:'Guardar perfil actual', onclick:() => {
     const name = nameInput.value.trim();

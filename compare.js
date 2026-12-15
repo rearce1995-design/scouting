@@ -1,24 +1,16 @@
-/* =========================================================================
-   compare.js — pestaña "Comparación": dos ruedas lado a lado + tabla
-   comparativa métrica por métrica.
-
-   Aislado a propósito de app.js (que ya es grande) para que este archivo
-   crezca por su cuenta si el modo comparación suma funciones más adelante
-   (exportar a PNG, comparar 3+, etc.) sin abarrotar el archivo principal.
-
-   Depende de utilidades y del `state` compartido que exporta app.js — es
-   un import circular (app.js también importa de acá), pero es seguro:
-   todo lo que se usa son funciones (hoisted) y el objeto `state` por
-   referencia, nunca se evalúa nada de esto en el top-level del módulo.
-   ========================================================================= */
-
-import {
-  state, el, opt, sortedRowsForPicker, playerLabel, titleForRow, resolveCountryName,
-  groupRows, numVal, computePercentile, fmtVal, renderWheelSVG, renderMain,
-  fetchFlagDataUri, svgStringToPngDataUrl, ordinal, radarHeader, minutesLabel,
-} from './app.js';
 import { countryToFifaCode, flagCdnUrl } from './flags.js';
+import { el, opt } from './modules/dom.js';
+import { groupRows } from './modules/filters.js';
+import { minutesLabel, radarHeader } from './modules/header.js';
+import { fetchFlagDataUri, svgStringToPngDataUrl } from './modules/media.js';
+import { numVal } from './modules/numbers.js';
+import { playerLabel, resolveCountryName, sortedRowsForPicker, titleForRow } from './modules/players.js';
+import { renderWheelSVG } from './modules/radar.js';
+import { state } from './modules/state.js';
+import { computePercentile, fmtVal, ordinal } from './modules/statistics.js';
+import { renderMain } from './modules/views.js';
 
+// Comparación entre dos jugadores y exportación del informe en PDF.
 /* Arma la imagen de una rueda (header con nombre/club/bandera + la rueda
    en sí) para insertar en el PDF. Reusa el <svg> YA renderizado en pantalla
    (document.getElementById('wheel-svg-a'/'-b')) en vez de generar uno
