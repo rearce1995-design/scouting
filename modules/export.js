@@ -99,7 +99,9 @@ export async function exportPNG(format = state.exportFormat || '4:5'){
   const flagH = story ? 58 : square ? 30 : 40;
   const flagW = flagDataUri ? flagH*flagAspect : 0;
   const nameY = story ? 115 : square ? 46 : 61;
-  const headerWidth = W-2*Math.max(W*.18,margin+flagW+16);
+  // En 4:5 se reserva el mismo espacio a ambos lados para centrar el texto.
+  const photoSize = portrait && !story && !square ? 180 : 0;
+  const headerWidth = W-2*Math.max(W*.18,margin+flagW+16,margin+photoSize+12);
   let headerMarkup = text(titleText,W/2,nameY,RADAR_NAME,700,story ? 88 : square ? 48 : 60,
     headerWidth,'#CDA653','middle');
   if(flagDataUri) headerMarkup += `<image href="${flagDataUri}" x="${W-margin-flagW}" y="${nameY-flagH*.9}" width="${flagW}" height="${flagH}" preserveAspectRatio="xMidYMid meet"/>`;
@@ -161,11 +163,11 @@ export async function exportPNG(format = state.exportFormat || '4:5'){
     row.push({cat,width});
   }
   drawCategoryRow();
-  const headerEnd = y+(story ? 28 : 12);
+  const headerEnd = Math.max(y+(story ? 28 : 12), photoSize ? photoSize+10 : 0);
   if(portrait){
     const top = story ? 32 : 6;
-    const width = Math.floor((W-headerWidth)/2-margin-8);
-    const height = Math.min(headerEnd-top-2,story ? 265 : square ? 150 : 190);
+    const width = photoSize || Math.floor((W-headerWidth)/2-margin-8);
+    const height = photoSize || Math.min(headerEnd-top-2,story ? 265 : 150);
     headerMarkup += `<image href="${escapeXml(portrait)}" x="${margin}" y="${story ? top : headerEnd-height-2}" width="${width}" height="${height}" preserveAspectRatio="${story ? "xMidYMin" : "xMidYMax"} meet"/>`;
   }
   headerMarkup += `<path d="M ${margin} ${headerEnd} H ${W-margin}" stroke="#CDA653" stroke-opacity=".55"/>`;
