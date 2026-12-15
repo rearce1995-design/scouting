@@ -1210,6 +1210,67 @@ function sortedRowsForPicker(){
 }
 
 /* ---- Paso 4: jugador + textos del gráfico ---- */
+// Las fotos locales pertenecen a la fila elegida, nunca al preset.
+const playerPhotos = new WeakMap();
+function currentPhoto(){
+  const row = state.selectedRow;
+  if(!row) return '';
+  const saved = state.meta.portrait;
+  if(saved && saved.key === shortlistKey(row) && typeof saved.src === 'string' &&
+     /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(saved.src)){
+    playerPhotos.set(row, saved.src);
+    delete state.meta.portrait;
+  }
+  return playerPhotos.get(row) || '';
+}
+
+function playerPhotoControl(){
+  const row = state.selectedRow;
+  const photo = currentPhoto();
+  const input = el('input', {type:'file', accept:'image/png,image/webp,image/jpeg', style:'display:none;'});
+  const button = el('button', {type:'button', class:'btn btn-sm', disabled:!row,
+    text:photo ? 'Cambiar foto' : 'Cargar foto', onclick:()=>input.click()});
+  input.addEventListener('change', async ()=>{
+    const file = input.files[0];
+    if(!file || !row) return;
+    input.value = '';
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)){
+      alert('Elegí una foto PNG, JPG o WebP.'); return;
+    }
+    const url = URL.createObjectURL(file);
+    button.disabled = true;
+    try{
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      // Conservar proporciones y transparencia sin guardar el original a tamaño completo.
+      const ratio = Math.min(1, 768/Math.max(img.naturalWidth,img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth*ratio));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight*ratio));
+      canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+      playerPhotos.set(row,canvas.toDataURL('image/png'));
+    }catch(err){
+      alert('No se pudo leer la foto. Probá con otro PNG, JPG o WebP.'); return;
+    }finally{
+      URL.revokeObjectURL(url);
+      button.disabled = false;
+    }
+    if(row === state.selectedRow){ renderSidebar(); renderMain(); }
+  });
+  return el('div', {style:'margin-top:14px;'}, [
+    el('label', {class:'field-label', text:'Foto del jugador'}),
+    el('div', {style:'display:flex;align-items:center;gap:8px;'}, [
+      photo ? el('img', {src:photo,alt:'Foto seleccionada',style:'width:42px;height:52px;object-fit:contain;'}) : null,
+      input,button,
+      photo ? el('button', {type:'button',class:'btn btn-sm',text:'Quitar foto',onclick:()=>{
+        playerPhotos.delete(row); renderSidebar(); renderMain();
+      }}) : null
+    ]),
+    el('div', {class:'helptext',text:row ? 'Encabezado del radar individual · PNG, WebP o JPG. Para un rostro recortado, usá fondo transparente.' : 'Elegí un jugador para cargar su foto.'})
+  ]);
+}
+
 function buildStep4(){
   const disabled = !state.rows.length || !state.playerCol;
   const children = [];
@@ -1296,6 +1357,7 @@ function buildStep4(){
     textField('Fecha de extracción', 'extractionDate', 'dd/mm/aaaa'),
   );
 
+  children.push(playerPhotoControl());
   const crestInput = el('input', {type:'file', accept:'image/png,image/svg+xml,image/webp,image/jpeg', style:'display:none;'});
   crestInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1756,7 +1818,32 @@ function percentileBadge(layer, mid, radius, pct, span){
     'font-family':RADAR_BODY,'font-size':size,'font-weight':700,fill:'#FFFFFF'});
   mark.textContent=label;
   layer.appendChild(mark);
-  return point;
+  return {...point, width, height};
+}
+
+// El P50 siempre conserva su radio. Sólo cambia el tramo que lleva el texto.
+function medianLabelPlacement(radius, boxes, ctx){
+  // Muestreo cada grado. El margen incluye letra, contorno y medio paso.
+  const padding = 12;
+  const blocked = Array.from({length:360}, (_,angle)=>{
+    const {x,y} = polar(radius, angle);
+    return boxes.some(b=>Math.abs(x-b.x) <= b.width/2 + padding &&
+                         Math.abs(y-b.y) <= b.height/2 + padding);
+  });
+  ctx.font = '700 10px ' + RADAR_BODY;
+  for(const label of ['P50 · MEDIANA DEL GRUPO', 'P50 · MEDIANA', 'P50']){
+    const width = Math.max(ctx.measureText(label).width, label.length*6);
+    const half = Math.ceil((width+6)*90/(Math.PI*(radius-3.3)*.88));
+    // Priorizar arriba y abajo para evitar texto casi vertical.
+    for(let offset=0; offset+half<=85; offset++){
+      for(const mid of [270-offset,270+offset,90-offset,90+offset]){
+        const a1 = mid-half, a2 = mid+half;
+        if(!blocked.slice(a1,a2+1).some(Boolean)) return {label,a1,a2};
+      }
+    }
+  }
+  // Si el círculo está ocupado, la explicación sigue al pie del gráfico.
+  return null;
 }
 
 function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
@@ -1773,6 +1860,7 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
   const labelContext = document.createElement('canvas').getContext('2d');
   const categoryLabels = svgEl('g', {'pointer-events':'none'});
   const badges = svgEl('g', {class:'percentile-badges', 'pointer-events':'none'});
+  const badgeBoxes = [];
   const labelBoxes = statLabelBoxes(flat, player, labelContext, typeScale);
   const extent = (axis, half) => Math.max(R_RING_OUT+2,
     ...labelBoxes.map(b => Math.abs(b[axis]-(axis==='x' ? CX : CY))+b[half]*b.scale+4));
@@ -1811,6 +1899,7 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
     wedgeGroup.appendChild(svgEl('path', { class:'wedge-fill', d: sectorPath(R_HOLE, outerR, angles.a1, angles.a2), fill:color, opacity:0.88 }));
 
     const origin = percentileBadge(badges, labelBoxes[index].mid, outerR, pct, angles.a2-angles.a1);
+    if(origin) badgeBoxes.push(origin);
     drawStatLabel(wedgeGroup, labelBoxes[index], origin);
     svg.appendChild(wedgeGroup);
   });
@@ -1819,7 +1908,8 @@ function renderWheelSVG(tooltipEl, playerRow, interactive, typeScale=1){
   const reference = svgEl('g', {'pointer-events':'none'});
   reference.appendChild(svgEl('circle', {cx:CX, cy:CY, r:medianR, fill:'none',
     stroke:'#E0E4EC', opacity:.8, 'stroke-width':1.3, 'stroke-dasharray':'3 5'}));
-  appendArcLabel(reference, defs, 'P50 · MEDIANA DEL GRUPO', medianR, -125, -55, {
+  const placement = medianLabelPlacement(medianR, badgeBoxes, labelContext);
+  if(placement) appendArcLabel(reference, defs, placement.label, medianR, placement.a1, placement.a2, {
     fill:'#EDF1F8', 'font-size':10, 'font-weight':700,
     stroke:'#151C2C', 'stroke-width':3, 'stroke-linejoin':'round', 'paint-order':'stroke fill'
   });
@@ -1955,6 +2045,11 @@ function renderMain(){
         onerror:(e)=>{ e.target.replaceWith(el('div', {text: countryName || '', style:'font-size:12px;color:var(--ink-faint);'})); } })
     : (countryName ? el('div', {text: countryName, style:'font-size:12px;color:var(--ink-faint);margin-top:4px;flex-shrink:0;'}) : el('div', {}));
   headerRow.appendChild(titleBlock);
+  const portrait = currentPhoto();
+  if(portrait) headerRow.appendChild(el('div', {
+    style:'grid-area:1/1;position:relative;justify-self:start;width:16%;min-height:0;'
+  }, [el('img',{src:portrait,alt:formatPlayerTitle(),
+    style:'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;'})]));
   headerRow.appendChild(el('div', {style:'grid-area:1/1;justify-self:end;align-self:start;max-width:min(18%,66px);overflow:hidden;text-overflow:ellipsis;'}, [flagBlock]));
   card.appendChild(headerRow);
   card.appendChild(categoryKey(true));
@@ -2231,6 +2326,7 @@ async function exportPNG(format = state.exportFormat || '4:5'){
   const wheelOuter = serializer.serializeToString(svgClone);
 
   const titleText = formatPlayerTitle();
+  const portrait = currentPhoto();
   const {clubRoleLine, percentileLine, playerFacts, minutesText, minutesBadge, minutesRank} = radarHeader();
   const extractionDate = (state.meta.extractionDate || '').trim();
 
@@ -2361,6 +2457,12 @@ async function exportPNG(format = state.exportFormat || '4:5'){
   }
   drawCategoryRow();
   const headerEnd = y+(story ? 28 : 12);
+  if(portrait){
+    const top = story ? 32 : 6;
+    const width = Math.floor((W-headerWidth)/2-margin-8);
+    const height = Math.min(headerEnd-top-2,story ? 265 : square ? 150 : 190);
+    headerMarkup += `<image href="${escapeXml(portrait)}" x="${margin}" y="${story ? top : headerEnd-height-2}" width="${width}" height="${height}" preserveAspectRatio="${story ? "xMidYMin" : "xMidYMax"} meet"/>`;
+  }
   headerMarkup += `<path d="M ${margin} ${headerEnd} H ${W-margin}" stroke="#CDA653" stroke-opacity=".55"/>`;
 
   const creditY = H-(story ? 72 : 19);
@@ -2438,9 +2540,11 @@ async function exportPNG(format = state.exportFormat || '4:5'){
 }
 /* ---- Guardar / cargar configuración (categorías, métricas, filtros, meta) ---- */
 function exportConfig(){
+  const src = currentPhoto();
+  const meta = {...state.meta, portrait:src ? {key:shortlistKey(state.selectedRow),src} : undefined};
   const cfg = {
     playerCol: state.playerCol, teamCol: state.teamCol, posCol: state.posCol, minutesCol: state.minutesCol, ageCol: state.ageCol, heightCol:state.heightCol, footCol: state.footCol,
-    filters: state.filters, categories: state.categories, meta: state.meta, presetUI:state.presetUI, profile:state.profile
+    filters: state.filters, categories: state.categories, meta, presetUI:state.presetUI, profile:state.profile
   };
   downloadJSON(cfg, 'config_rueda.json');
 }
