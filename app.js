@@ -14,7 +14,11 @@ import { renderShortlistView } from './shortlist.js';
 const CATEGORY_SWATCHES = [
   ['Violeta', '#A78BFA'], ['Plata', '#D4D7DD'], ['Orquídea', '#D77AC8'],
   ['Marfil', '#E7E3DA'], ['Ciruela', '#986D96'], ['Grafito', '#85838B'],
-  ['Lavanda', '#CDC1EA'], ['Topo', '#AA9C95']
+  ['Lavanda', '#CDC1EA'], ['Topo', '#AA9C95'],
+  ['Cian', '#48DCE8'], ['Rosa', '#FF90C6'], ['Amatista', '#9354DC'], ['Hielo', '#CEFAFF'],
+  ['Fucsia', '#EE50BC'], ['Petróleo', '#3797A4'], ['Malva', '#B985AB'], ['Perla', '#FFF8FF'],
+  ['Berenjena', '#A05291'], ['Aguamarina', '#81F3E8'], ['Lila', '#E2A1FF'], ['Pizarra', '#8199A5'],
+  ['Peonía', '#D95194'], ['Niebla', '#ABC5C6'], ['Púrpura', '#C862FF'], ['Rosa pastel', '#FFD1EA']
 ];
 const PALETTE = CATEGORY_SWATCHES.map(([,color]) => color);
 const LEGACY_CATEGORY_COLORS = ['#6089D8','#4B9973','#C9A052','#C15C5C','#8A72C2','#3F9AA8','#B96E8C','#7C9C4A'];
@@ -100,7 +104,7 @@ const state = {
     club: '', season: '', flag: '', centerLabel: '', bio1: '', bio2: '', age: '',
     selectedNationality: ''
   },
-  presetUI: { position: '', role: '', includePhysical: false },
+  presetUI: { position: '', role: '', customName: '', includePhysical: false },
   activeRanking: null, // { catName, label, col, invert }
   viewMode: 'single', // 'single' | 'compare' | 'profile' | 'shortlist'
   compare: { rowA: null, rowB: null },
@@ -826,6 +830,8 @@ function applyPreset(preset, includePhysical){
   }
   state.activeRanking = null;
   if(preset.custom){
+    state.presetUI.role = preset.role;
+    state.profile.lastCategorySignature = null;
     state.categories = preset.categories.map((catDef, idx) => ({
       id: uid('c'), name: catDef.name, color: PALETTE[idx % PALETTE.length], colorIdx: idx % PALETTE.length, metrics: []
     }));
@@ -849,6 +855,7 @@ function applyPreset(preset, includePhysical){
     alert('Ninguna columna de tu tabla coincide con los nombres típicos de este preset. Probá armar las métricas manualmente en el paso 3.');
     return;
   }
+  Object.assign(state.presetUI, {position:preset.position, role:preset.role});
   state.categories = newCats;
   state.profile.lastCategorySignature = null;
   renderSidebar();
@@ -989,6 +996,61 @@ function openMetricModal(cat){
   setTimeout(() => search.focus(), 0);
 }
 
+const customPreset = PRESETS.find(p => p.custom);
+function isCustomPreset(){
+  return state.presetUI.position === customPreset.position;
+}
+export function customPresetName(){
+  const name = state.presetUI.customName;
+  return isCustomPreset() && typeof name === 'string' ? name.trim() : '';
+}
+export function shortlistPresetLabel(){
+  const {position,role} = state.presetUI;
+  return isCustomPreset() ? customPresetName() || position : [position,role].filter(Boolean).join(' · ');
+}
+
+function categoryColorPicker(cat, ci){
+  const current = CATEGORY_SWATCHES[cat.colorIdx][0];
+  const label = 'Cambiar color de ' + cat.name + ' · ' + current;
+  const picker = el('div', {id:'category-colors-'+ci, role:'group', 'aria-label':'Colores de categoría',
+    style:'display:none;padding:10px;background:#111726;border-bottom:1px solid var(--border);'});
+  const swatch = el('button', {type:'button', class:'cat-swatch', title:label, 'aria-label':label,
+    'aria-controls':picker.id, 'aria-expanded':'false',
+    style:'width:22px;height:22px;padding:0;cursor:pointer;background:'+cat.color});
+  function toggle(open){
+    picker.style.display = open ? 'block' : 'none';
+    swatch.setAttribute('aria-expanded', String(open));
+  }
+  swatch.addEventListener('click', ()=>toggle(picker.style.display === 'none'));
+  picker.addEventListener('keydown', e=>{
+    if(e.key==='Escape'){ toggle(false); swatch.focus(); }
+  });
+  const caption = el('div', {text:current, style:'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;color:var(--ink);margin-bottom:8px;'});
+  const grid = el('div', {style:'display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;'});
+  CATEGORY_SWATCHES.forEach(([name,color],idx)=>{
+    const selected = idx === cat.colorIdx;
+    const used = state.categories.filter(c=>c!==cat && c.color===color).map(c=>c.name);
+    const title = used.length ? name + ' · En uso en ' + used.join(', ') : name;
+    grid.appendChild(el('button', {type:'button', title, 'aria-label':title, 'aria-pressed':String(selected),
+      text:selected ? '✓' : used.length ? '•' : '',
+      style:'background:'+color+';border:1px solid #FFFFFF30;border-radius:5px;height:30px;padding:0;cursor:pointer;color:#090D18;font-size:17px;font-weight:800;',
+      onmouseenter:()=>caption.textContent = title, onfocus:()=>caption.textContent = title,
+      onclick:()=>{
+        cat.colorIdx = idx;
+        cat.color = color;
+        renderSidebar();
+        renderMain();
+        document.querySelectorAll('.cat-swatch')[ci]?.focus();
+      }
+    }));
+  });
+  grid.addEventListener('mouseleave', ()=>caption.textContent = current);
+  picker.appendChild(caption);
+  picker.appendChild(grid);
+  picker.appendChild(el('div', {class:'helptext', text:'✓ Seleccionado   ·   • En otra categoría'}));
+  return {swatch, picker};
+}
+
 function buildStep3(){
   const disabled = !state.rows.length;
   const children = [];
@@ -1003,8 +1065,9 @@ function buildStep3(){
 
     const posSel = el('select', {onchange:(e)=>{
       state.presetUI.position = e.target.value;
-      state.presetUI.role = '';
+      state.presetUI.role = isCustomPreset() ? customPreset.role : '';
       renderSidebar();
+      renderMain();
     }});
     posSel.appendChild(opt('', 'posición...'));
     positions.forEach(p => posSel.appendChild(opt(p, p, state.presetUI.position === p)));
@@ -1012,6 +1075,7 @@ function buildStep3(){
     const rolesForPos = PRESETS.filter(p => p.position === state.presetUI.position);
     const roleSel = el('select', {disabled: !state.presetUI.position, onchange:(e)=>{
       state.presetUI.role = e.target.value;
+      renderMain();
     }});
     roleSel.appendChild(opt('', state.presetUI.position ? 'rol...' : '— elegí posición primero —'));
     rolesForPos.forEach(p => roleSel.appendChild(opt(p.role, p.role, state.presetUI.role === p.role)));
@@ -1024,7 +1088,22 @@ function buildStep3(){
       el('span', {text:'Incluir métricas físicas / GPS (necesitan datos de tracking, no vienen en un export estándar de Wyscout)'})
     ]);
 
-    const applyBtn = el('button', {class:'btn btn-sm', text:'Aplicar preset', style:'white-space:nowrap;', onclick:()=>{
+    const custom = isCustomPreset();
+    const nameField = custom ? el('div', {style:'margin-top:10px;'}, [
+      el('label', {class:'field-label', for:'preset-name', text:'Nombre del preset en el PNG'}),
+      el('input', {id:'preset-name', type:'text', maxlength:60, placeholder:'Ej. Central dominante',
+        value:customPresetName(), style:'width:100%;', oninput:e=>{
+          state.presetUI.customName = e.target.value.trim();
+          if(state.viewMode === 'single' || state.viewMode === 'compare') renderMain();
+        }}),
+      el('div', {class:'helptext', text:'Aparece junto al club. Podés cambiarlo sin reiniciar las métricas.'})
+    ]) : null;
+    const picker = el('input', {type:'file', accept:'.json', style:'display:none;', onchange:e=>{
+      const file = e.target.files[0];
+      if(file) importConfig(file, true);
+      e.target.value = '';
+    }});
+    const applyBtn = el('button', {class:'btn btn-sm', text:custom ? 'Empezar de cero' : 'Aplicar preset', style:'white-space:nowrap;', onclick:()=>{
       const preset = PRESETS.find(p => p.position === state.presetUI.position && p.role === state.presetUI.role);
       if(!preset){ alert('Elegí posición y rol primero.'); return; }
       applyPreset(preset, state.presetUI.includePhysical);
@@ -1033,19 +1112,21 @@ function buildStep3(){
     children.push(
       el('div', {class:'preset-box'}, [
         el('label', {class:'field-label', text:'Preset de posición y rol (estilo scouting)'}),
-        el('div', {class:'row2'}, [posSel, roleSel]),
-        el('div', {style:'display:flex;gap:6px;margin-top:8px;'}, [applyBtn]),
+        custom ? posSel : el('div', {class:'row2'}, [posSel, roleSel]),
+        nameField, picker,
+        el('div', {style:'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;'}, [
+          applyBtn,
+          custom ? el('button', {class:'btn btn-sm btn-gold', text:'Exportar preset', onclick:exportPreset}) : null,
+          el('button', {class:'btn btn-sm', text:'Cargar preset', onclick:()=>picker.click()})
+        ]),
         hasPhysicalCats ? physRow : null,
-        el('div', {class:'helptext', text:'Autocompleta categorías y métricas típicas del rol, buscando columnas similares en tu tabla. Podés editarlas después.'})
+        el('div', {class:'helptext', text:custom ? 'El JSON guarda el nombre, las categorías, los colores, las métricas y los pesos.' : 'Autocompleta categorías y métricas típicas del rol, buscando columnas similares en tu tabla. Podés editarlas después.'})
       ])
     );
   }
 
   state.categories.forEach((cat, ci) => {
-    const swatch = el('div', {class:'cat-swatch', style:`background:${cat.color};cursor:pointer;`,
-      title:`${CATEGORY_SWATCHES[cat.colorIdx][0]} · Clic para cambiar el color de la categoría`,
-      onclick: () => { cat.colorIdx = ((cat.colorIdx||0)+1) % PALETTE.length; cat.color = PALETTE[cat.colorIdx]; renderSidebar(); renderMain(); }
-    });
+    const {swatch, picker} = categoryColorPicker(cat, ci);
     const nameInput = el('input', {type:'text', value:cat.name});
     nameInput.value = cat.name;
     nameInput.addEventListener('input', (e)=>{ cat.name = e.target.value; });
@@ -1084,11 +1165,12 @@ function buildStep3(){
     }});
 
     const catBody = el('div', {class:'cat-body'}, [...metricRows, addMetric]);
-    children.push(el('div', {class:'cat-card'}, [catHead, catBody]));
+    children.push(el('div', {class:'cat-card'}, [catHead, picker, catBody]));
   });
 
   children.push(el('button', {class:'btn-ghost', text:'+ Categoría', disabled, onclick:()=>{
-    const idx = state.categories.length % PALETTE.length;
+    const free = PALETTE.findIndex(color=>!state.categories.some(c=>c.color===color));
+    const idx = free >= 0 ? free : state.categories.length % PALETTE.length;
     state.categories.push({id:uid('c'), name:'Nueva categoría', color:PALETTE[idx], colorIdx:idx, metrics:[]});
     renderSidebar();
   }}));
@@ -1563,7 +1645,7 @@ export function radarHeader(player=state.selectedRow, individual=true){
 
   ].filter(Boolean).join(' · ');
   const repeatsPosition = position && role && (role.toLowerCase()+' ').startsWith(position.toLowerCase()+' ');
-  const positionRole = position && role && !repeatsPosition ? `${position} (${role})` : role || position;
+  const positionRole = isCustomPreset() ? customPresetName() || position : position && role && !repeatsPosition ? `${position} (${role})` : role || position;
   const customGroup = groupLabel && groupLabel !== 'vs. jugadores del grupo' ? groupLabel : '';
   return {
     clubRoleLine: [club, positionRole].filter(Boolean).join(' · '),
@@ -1880,7 +1962,7 @@ function renderMain(){
     el('button', {class:'btn btn-sm', text: isShortlisted(state.selectedRow) ? '★ En seguimiento · Quitar' : '☆ Añadir a seguimiento', title:isShortlisted(state.selectedRow) ? 'Quitar de seguimiento' : 'Añadir a seguimiento', onclick:()=>{
       const existing = getShortlistItem(state.selectedRow);
       if(existing) removeShortlistItem(existing.key);
-      else upsertShortlist(state.selectedRow, { profile: [state.presetUI.position, state.presetUI.role].filter(Boolean).join(' · ') });
+      else upsertShortlist(state.selectedRow, { profile: shortlistPresetLabel() });
       renderMain();
     }}),
   ]);
@@ -2360,23 +2442,56 @@ function exportConfig(){
     playerCol: state.playerCol, teamCol: state.teamCol, posCol: state.posCol, minutesCol: state.minutesCol, ageCol: state.ageCol, heightCol:state.heightCol, footCol: state.footCol,
     filters: state.filters, categories: state.categories, meta: state.meta, presetUI:state.presetUI, profile:state.profile
   };
+  downloadJSON(cfg, 'config_rueda.json');
+}
+function exportPreset(){
+  const name = customPresetName();
+  if(!name){ alert('Escribí el nombre del preset antes de exportarlo.'); return; }
+  if(!state.categories.some(c=>c.metrics.some(m=>m.col))){
+    alert('Agregá al menos una métrica al preset.'); return;
+  }
+  const slug = name.replace(/[^\p{L}\p{N}_-]+/gu, '_');
+  downloadJSON({type:'radar-preset', version:1, name,
+    categories:state.categories, profile:state.profile}, 'preset_' + slug + '.json');
+}
+function downloadJSON(cfg, filename){
   const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'config_rueda.json';
+  a.download = filename;
   a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
 }
-function importConfig(file){
+function loadPresetFile(cfg){
+  if(cfg.version !== 1 || typeof cfg.name !== 'string' || !cfg.name.trim() ||
+    !Array.isArray(cfg.categories) || !cfg.categories.every(c=>c && typeof c.name==='string' &&
+    Array.isArray(c.metrics) && c.metrics.every(m=>m && typeof m.col==='string' &&
+    (m.label == null || typeof m.label==='string'))) ||
+    !cfg.categories.some(c=>c.metrics.some(m=>m.col))) throw new Error('Preset inválido');
+  if(state.categories.some(c=>c.metrics.length) && !confirm('¿Reemplazar las categorías y métricas actuales por las del archivo?')) return;
+  state.presetUI = {position:customPreset.position, role:customPreset.role,
+    includePhysical:false, customName:cfg.name.trim().slice(0,60)};
+  state.categories = cfg.categories;
+  state.profile = {weights:cfg.profile?.weights || {}, lastCategorySignature:cfg.profile?.lastCategorySignature ?? null};
+  state.activeRanking = state.profileExpanded = null;
+  remapSavedColumns();
+  refreshAll();
+  const missing = state.categories.flatMap(c=>c.metrics).filter(m=>m.col && !state.headers.includes(m.col));
+  if(missing.length) alert('Revisá las métricas que faltan en esta tabla: ' + missing.map(m=>m.col).join(', '));
+}
+function importConfig(file, presetOnly=false){
   const reader = new FileReader();
   reader.onload = (e) => {
     try{
       const cfg = JSON.parse(e.target.result);
+      if(cfg?.type === 'radar-preset'){ loadPresetFile(cfg); return; }
+      if(presetOnly){ alert('Elegí un JSON creado con Exportar preset.'); return; }
       // validación mínima
       if(cfg && typeof cfg === 'object'){
         Object.assign(state, {
           playerCol: cfg.playerCol, teamCol: cfg.teamCol, posCol: cfg.posCol, minutesCol: cfg.minutesCol, ageCol: cfg.ageCol || state.ageCol, heightCol:cfg.heightCol || state.heightCol, footCol:cfg.footCol || state.footCol,
           filters: cfg.filters || [], categories: cfg.categories || [], meta: cfg.meta || state.meta,
-          presetUI: cfg.presetUI || state.presetUI, profile: cfg.profile || state.profile
+          presetUI: cfg.presetUI || {position:'',role:'',includePhysical:false}, profile: cfg.profile || state.profile
         });
         // Si la configuración se creó con el Excel en inglés, se sustituyen
         // sus encabezados por los equivalentes disponibles en el archivo
@@ -2396,7 +2511,7 @@ const RADAR_NAME = "'Barlow Condensed', sans-serif";
 const RADAR_BODY = "'IBM Plex Sans', sans-serif";
 
 /* ---- boot ---- */
-function refreshAll(){
+export function refreshAll(){
   renderSidebar();
   refreshCount();
   renderMain();
