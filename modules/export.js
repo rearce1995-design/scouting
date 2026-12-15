@@ -139,30 +139,33 @@ export async function exportPNG(format = state.exportFormat || '4:5'){
     });
     headerMarkup+='</g>';
   }
-  const keySize = story ? 26 : square ? 17 : 20;
-  y += keySize + (story ? 30 : 8);
-  const categories = radarCategories();
-  const keyGap = story ? 32 : 22;
-  let row = [], rowWidth = 0;
-  function drawCategoryRow(){
-    let x = (W-rowWidth)/2;
-    for(const {cat,width} of row){
-      headerMarkup += `<circle cx="${x+6}" cy="${y-keySize*.32}" r="5" fill="${escapeXml(cat.color)}"/>`;
-      headerMarkup += text(cat.name,x+20,y,RADAR_BODY,700,keySize,width-18,'#D4DBE6');
-      x += width+keyGap;
+  // En historias las categorías ya se identifican sobre los arcos.
+  if(!story){
+    const keySize = square ? 17 : 20;
+    y += keySize + 8;
+    const categories = radarCategories();
+    const keyGap = 22;
+    let row = [], rowWidth = 0;
+    function drawCategoryRow(){
+      let x = (W-rowWidth)/2;
+      for(const {cat,width} of row){
+        headerMarkup += `<circle cx="${x+6}" cy="${y-keySize*.32}" r="5" fill="${escapeXml(cat.color)}"/>`;
+        headerMarkup += text(cat.name,x+20,y,RADAR_BODY,700,keySize,width-18,'#D4DBE6');
+        x += width+keyGap;
+      }
     }
-  }
-  for(const cat of categories){
-    const width = Math.min(headerWidth,22+textWidth(cat.name,`700 ${keySize}px ${RADAR_BODY}`));
-    if(row.length && ((story && categories.length<=4) || rowWidth+keyGap+width>headerWidth)){
-      drawCategoryRow();
-      row=[]; rowWidth=0;
-      y+=keySize+(story ? 13 : 9);
+    for(const cat of categories){
+      const width = Math.min(headerWidth,22+textWidth(cat.name,`700 ${keySize}px ${RADAR_BODY}`));
+      if(row.length && rowWidth+keyGap+width>headerWidth){
+        drawCategoryRow();
+        row=[]; rowWidth=0;
+        y+=keySize+9;
+      }
+      rowWidth += (row.length ? keyGap : 0)+width;
+      row.push({cat,width});
     }
-    rowWidth += (row.length ? keyGap : 0)+width;
-    row.push({cat,width});
+    drawCategoryRow();
   }
-  drawCategoryRow();
   const headerEnd = Math.max(y+(story ? 28 : 12), photoSize ? photoSize+10 : 0);
   if(portrait){
     const top = story ? 32 : 6;
